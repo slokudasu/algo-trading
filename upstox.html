@@ -191,14 +191,27 @@ body{overflow-wrap:anywhere}
  .outcome span{display:block}
 }
 @media(max-width:390px){.hits td,.hits th,.outcome{font-size:10px}.hits summary{font-size:11px}.hits td span{white-space:normal}}
+.signal-grid{overflow-x:auto;margin-top:10px;border-top:1px solid var(--line)}
+.hits .signal-grid table{min-width:660px;table-layout:auto}
+.hits .signal-grid tr{display:table-row}
+.hits .signal-grid tr>*:nth-child(n){display:table-cell;white-space:nowrap;padding:6px}
+.info{flex-wrap:wrap;justify-content:flex-end}
+.report-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.report-controls input{border:1px solid #cdd6e5;border-radius:5px;padding:4px 6px;font:12px "Segoe UI",sans-serif;color:#20365c;background:white}
+#report-status{width:min(1260px,96%);margin:6px auto;font-weight:600}
+body:not([data-live]) .report-controls{display:none}
 </style></head>
 <body data-live>
 <div id="stale" role="alert" hidden>Update failed. Displayed signals may be stale. Retrying automatically.</div>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
-<div class="info"><small>READ ONLY · PAPER SIGNALS</small><time>Requested @TIME</time><small>@JOURNAL</small></div></nav></header>
+<div class="info"><small>READ ONLY · PAPER SIGNALS</small><time>Requested @TIME</time><small id="journal">@JOURNAL</small>
+<div class="report-controls"><label for="report-date">SL / TR</label>
+<input id="report-date" type="date" value="@DAY" max="@DAY">
+<input type="button" id="live-report" value="Live"></div></div></nav></header>
 <div class="bar"><div class="switch" aria-label="Select index">@BUTTONS</div><div class="total">@TOTAL</div></div>
 <ol class="windows" aria-label="Five paper signal windows in IST">@WINDOWS</ol>
-@HITS
+<div id="live-hits">@HITS</div>
+<section id="saved-hits" hidden><div id="report-status" role="status"></div><div id="report-body"></div></section>
 <!-- panel -->
 <main id="@NAME" @HIDDEN>
 <article><div class="row"><h1>@NAME options</h1><span>Expiry @EXPIRY</span></div>
@@ -304,12 +317,48 @@ function setupKey(panel) {
     return JSON.stringify([panel.querySelector('.levels').dataset.day,
                            panel.querySelector('[data-entry]')?.dataset]);
 }
+const reportDate = document.getElementById('report-date');
+const savedHits = document.getElementById('saved-hits');
+const liveHits = document.getElementById('live-hits');
+let reportRequest = 0;
+function showLive() {
+    reportRequest++;
+    reportDate.value = reportDate.max;
+    savedHits.hidden = true;
+    liveHits.hidden = false;
+}
+document.getElementById('live-report').onclick = showLive;
+reportDate.onchange = async () => {
+    const day = reportDate.value;
+    if (!day || !reportDate.validity.valid) return showLive();
+    const request = ++reportRequest;
+    const status = document.getElementById('report-status');
+    const body = document.getElementById('report-body');
+    liveHits.hidden = true;
+    savedHits.hidden = false;
+    body.replaceChildren();
+    status.textContent = 'Loading saved signals for ' + day;
+    try {
+        const response = await fetch('/api/breakdown/' + day, {cache:'no-store'});
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (request !== reportRequest) return;
+        status.textContent = result.title;
+        body.innerHTML = result.html;
+    } catch {
+        if (request === reportRequest) status.textContent = 'Could not load MySQL data for ' + day;
+    }
+};
 function applySnapshot(data) {
+    if (reportDate.max !== data.day) {
+        reportDate.max = data.day;
+        if (savedHits.hidden) reportDate.value = data.day;
+    }
     document.querySelector('.info time').textContent = 'Requested ' + data.time;
-    document.querySelector('.info small:last-child').textContent = data.journal;
+    document.getElementById('journal').textContent = data.journal;
     document.querySelector('.total').textContent = data.total;
     updateFragment(document.querySelector('.windows'), data.windows);
-    const hits = document.querySelector('.hits');
+    const hits = document.querySelector('#live-hits .hits');
     const template = document.createElement('template');
     template.innerHTML = data.hits;
     const incoming = template.content.firstElementChild;

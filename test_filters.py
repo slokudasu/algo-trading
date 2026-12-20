@@ -147,3 +147,22 @@ class FilterTests(TestCase):
                         self.assertEqual(actual, trade)
                     else:
                         self.assertNotIn("exit", actual)
+
+    def test_breakout_body_and_relative_volume(self):
+        t = self.times[15]
+        self.option.volume[t] = 12
+        self.assertEqual(self.reason(), "weak option volume")
+        self.option.volume[t] = 20
+        self.spot[t] = (119.9, 120, 118, 120)
+        self.assertEqual(self.reason(), "small breakout body")
+
+    def test_daily_signal_grid_and_uncertain_exit(self):
+        from nifty import simulate_indices
+        from upstox_dashboard import signal_grid
+        days = simulate_indices(self.full_session(["both"] + ["win"] * 5), 5, .05, filtered=True)
+        trades = sorted((t for d in days.values() for t in d.trades), key=lambda t: t["entry_bar"])
+        self.assertEqual([t["signal_no"] for t in trades], list(range(1, 6)))
+        html = signal_grid(days)
+        self.assertIn("both touched, SL assumed", html)
+        for trade in trades:
+            self.assertIn(f'<td>{trade["signal_no"]}</td><td>{trade["entry_bar"]:%Y-%m-%d %H:%M}</td>', html)

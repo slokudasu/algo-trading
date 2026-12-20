@@ -415,6 +415,26 @@ def points_label(points):
     return f'<span class="{tone}">{text} pts</span>'
 
 
+def signal_grid(sessions):
+    trades = sorted(((t["entry_bar"], name, t) for name, day in sessions.items()
+                     for t in day.trades if "entry_bar" in t), key=lambda item: item[0])
+    if not trades:
+        return ""
+    rows = []
+    for number, (when, name, trade) in enumerate(trades, 1):
+        outcome = EXIT_LABELS.get(trade.get("reason"), "Open")
+        if trade.get("ambiguous"):
+            outcome += " (both touched, SL assumed)"
+        sold = trade["exit_bar"].strftime("%H:%M") if "exit_bar" in trade else "-"
+        net = f'{trade["net_inr"]:+,.2f}' if "net_inr" in trade else "-"
+        rows.append(f'<tr><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
+                    f'<td>{name} {trade["side"]}</td><td>{trade["entry"]:.2f}</td>'
+                    f'<td>{outcome}</td><td>{sold}</td><td>{net}</td></tr>')
+    return ('<div class="signal-grid"><table><thead><tr><th>Sl No</th><th>Entry date &amp; time (IST)</th>'
+            '<th>Signal</th><th>Buy</th><th>Outcome</th><th>Exit IST</th><th>Net INR</th>'
+            '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
+
+
 def render_hits(sessions, strikes=None):
     """Group actual paper exits by cause, counting a raised stop only once."""
     if not sessions:
@@ -449,6 +469,7 @@ def render_hits(sessions, strikes=None):
             f'<div class="hit-grid"><table><thead><tr><th scope="col">Index</th>'
             f'<th scope="col">Call / Put</th><th scope="col">Buy price · IST</th>{headers}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>'
+            f'{signal_grid(sessions)}'
             '<p>SL includes initial and trailing stops. TR means target reached. '
             'Points are exit minus entry per option unit, including simulated slippage and excluding fees. '
             'Buy prices are simulated option premiums. Only closed trades count toward exit totals.</p></details>')
@@ -687,29 +708,79 @@ def saved_report(journal, feed, day):
             f'<div class="bar">Saved breakdown · Closed ₹{net:+,.2f}</div>{breakdown}</body></html>')
 
 
+def daily_breakdown(journal, day):
+    sessions, strikes = journal.load("paper", day)
+    if not sessions:
+        return dict(title=f"No paper signals saved for {day} IST.", html="")
+    net = sum(session.net for session in sessions.values())
+    html = render_hits(sessions, strikes).replace('<details class="hits">', '<details class="hits" open>')
+    return dict(title=f"Saved paper signals for {day} IST | Closed INR {net:+,.2f} | Other panels remain live",
+                html=html)
+
+
 def serve(market, args, journal=None):
+    class Monitor(HTTPServer):
+        def update_snapshot(self):
+            now = datetime.now(IST)
+            market.begin_snapshot(now.date())
+            self.data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
+                                      confirmed=args.confirmed, filtered=not args.confirmed)
+            self.refresh = time.monotonic() + 4
+
+        def service_actions(self):
+            now = datetime.now(IST)
+            if (now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) <= (15, 35)
+                    and time.monotonic() >= self.refresh):
+                try:
+                    self.update_snapshot()
+                except (DataError, OSError, HTTPException, ValueError, KeyError, TypeError, IndexError, OverflowError):
+                    print("Background snapshot failed, retrying.", file=sys.stderr, flush=True)
+                    self.refresh = time.monotonic() + 4
+                    self.data = None
+
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path not in ("/", "/api/dashboard") or self.headers.get("Host") != address:
+            if self.headers.get("Host") != address:
+                self.send_error(404)
+                return
+            if self.path.startswith("/api/breakdown/"):
+                try:
+                    day = date.fromisoformat(self.path.removeprefix("/api/breakdown/"))
+                    if day > datetime.now(IST).date():
+                        raise ValueError
+                except ValueError:
+                    self.send_error(400)
+                    return
+                try:
+                    if journal is None:
+                        raise JournalError("Unavailable")
+                    data = daily_breakdown(journal, day)
+                except (JournalError, ValueError, KeyError, TypeError):
+                    self.send_error(503)
+                    return
+                self.send_body(json.dumps(data).encode(), "application/json")
+                return
+            if self.path not in ("/", "/api/dashboard"):
                 self.send_error(404)
                 return
             if time.monotonic() >= self.server.refresh:
                 try:
-                    started = time.monotonic()
-                    now = datetime.now(IST)
-                    market.begin_snapshot(now.date())
-                    self.server.data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
-                                                     confirmed=args.confirmed, filtered=not args.confirmed)
+                    self.server.update_snapshot()
                 except (DataError, OSError, HTTPException, ValueError, KeyError, TypeError, IndexError, OverflowError):
                     self.send_error(503, "Dashboard unavailable")
                     return
-                self.server.refresh = started + 4
+            if self.server.data is None:
+                self.send_error(503)
+                return
             if self.path == "/api/dashboard":
                 body = json.dumps(self.server.data, ensure_ascii=False).encode()
                 content_type = "application/json"
             else:
                 body = render_page(self.server.data, args.fees, args.slip).encode()
                 content_type = "text/html"
+            self.send_body(body, content_type)
+
+        def send_body(self, body, content_type):
             compressed = "gzip" in [v.strip() for v in self.headers.get("Accept-Encoding", "").split(",")]
             if compressed:
                 body = gzip.compress(body, compresslevel=1)
@@ -727,7 +798,7 @@ def serve(market, args, journal=None):
         def log_message(self, *args):
             pass
 
-    with HTTPServer(("127.0.0.1", args.port), Page) as server:
+    with Monitor(("127.0.0.1", args.port), Page) as server:
         address = f"127.0.0.1:{server.server_port}"
         server.refresh = 0
         print(f"Open http://{address}/  |  Ctrl+C stops the monitor.", flush=True)

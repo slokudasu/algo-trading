@@ -123,9 +123,11 @@ def entry_filter(spot, option, start, i, side):
     opened, high, low, close = spot[times[-1]]
     if direction * (close-opened) <= 0 or direction * (close-(high+low)/2) < (high-low)/4:
         return "weak breakout candle"
+    if abs(close - opened) < 0.5 * (high - low):
+        return "small breakout body"
     bars = [option[t] for t in times]
     volumes = [volume[t] for t in times]
-    if volumes[-1] <= 0 or volumes[-1] <= math.fsum(volumes[-6:-1]) / 5:
+    if volumes[-1] <= 0 or volumes[-1] <= 1.25 * math.fsum(volumes[-6:-1]) / 5:
         return "weak option volume"
     vwap = math.fsum(sum(b[1:4]) * v / 3 for b, v in zip(bars, volumes)) / math.fsum(volumes)
     if bars[-1][3] <= vwap:
@@ -263,6 +265,9 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
             if o >= target:
                 price, reason = target, "target"
             elif floor <= active_stop:
+                # Minute OHLC cannot establish the order of two intrabar touches.
+                if o > active_stop and h >= target:
+                    trade["ambiguous"] = True
                 price, reason = min(o, active_stop), "trailing" if changes else "stop"
             elif h >= target:
                 price, reason = target, "target"
@@ -329,6 +334,7 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
             if "entry" in result:
                 if not morning_only:
                     used.add(window)
+                result["signal_no"] = len(portfolio.trades) + 1
                 day.trades.append(result)
                 portfolio.trades.append(result)
                 halt = ""
