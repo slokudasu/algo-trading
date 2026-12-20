@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Signal desk | NIFTY &amp; SENSEX</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+:root{--ink:#162442;--muted:#55657d;--line:#e1e6ef;--blue:#2854c7;--green:#04745b;--red:#bb3549;--pad:15px}
+body{margin:0;background:#f2f5fa;color:var(--ink);font:14px/1.32 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+nav,.bar,main,footer{width:min(1260px,96%);margin:auto}
+header{background:#12203d;color:#fff}
+nav,.bar,.row,.switch,.facts,.metrics,.mini,.brand,.info{display:flex;align-items:center;gap:10px}
+nav,.bar,.row,.facts{justify-content:space-between}
+nav{min-height:48px;padding:6px 0}.brand{font-size:18px;font-weight:650;letter-spacing:-.35px}
+.brand svg{width:29px;height:29px}.info{font-size:12px;color:#dbe6ff}
+small{font-size:10px;letter-spacing:.6px;color:#ffdd92;background:#493e32;border:1px solid #705c3e;padding:3px 7px;border-radius:5px;font-weight:700}
+.bar{padding:12px 0;flex-wrap:wrap}.switch{gap:6px}
+button{display:flex;align-items:center;gap:14px;font:600 13px "Segoe UI",sans-serif;color:#43536e;background:#fff;border:1px solid #cdd6e5;padding:8px 14px;border-radius:8px;cursor:pointer}
+button strong{font-size:17px;letter-spacing:-.4px}button:hover{border-color:var(--blue)}
+button[aria-pressed=true]{color:white;background:var(--blue);border-color:var(--blue)}
+:focus-visible{outline:2px solid #4d83fa;outline-offset:2px}
+.total{font-size:14px;font-weight:600}
+main{display:grid;grid-template-columns:minmax(0,1.76fr) minmax(345px,1fr);gap:12px;align-items:start}
+article,.levels,.chain{min-width:0;background:white;border-radius:12px;border:1px solid #dae2ee;box-shadow:0 2px 4px #13264304;padding:12px var(--pad)}
+h1,h2,h3,p{margin:0}h1{font-size:19px;letter-spacing:-.35px}h2,h3{font-size:16px;letter-spacing:-.2px}
+p,.muted,footer,.mini,.facts{color:var(--muted);font-size:13px}
+.row{flex-wrap:wrap;gap:4px}.row span{font-size:12px;color:var(--muted)}
+.mini{flex-wrap:wrap;gap:4px 12px;margin:4px 0 10px}
+.mini b{color:var(--ink)}.mini .badge{background:#ebf0ff;color:#224dbd;padding:2px 7px;font-size:12px;border-radius:4px;font-weight:600}
+.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:8px 0}
+.metrics .trail{background:#fff5dc}.metrics .trail b{color:#914a04}
+.metrics>div{padding:7px 10px;background:#f4f6fb;border-radius:7px;font-size:12px;color:var(--muted)}
+.metrics b{display:block;font-size:20px;letter-spacing:-.5px;color:var(--ink);line-height:1.25}
+.metrics .risk{background:#fff1f2}.risk b,.loss{color:var(--red)}.metrics .reward{background:#e9f8f3}.reward b,.profit{color:var(--green)}
+.metrics .entry{background:#edf3ff}.entry b{color:#234ebc}
+.caption{margin-top:10px;font-size:13px;font-weight:600}.caption b{font-size:14px}
+.chart{background:repeating-linear-gradient(0deg,transparent 0 39px,#edf1f7 39px 40px);margin:5px 0}
+.chart svg{display:block;width:100%;max-height:clamp(180px,32vh,260px);font-size:17px}
+.facts{gap:5px 12px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line);font-size:12px}
+.facts b{color:var(--ink)}.status{background:#f3f6fb;border-radius:6px;padding:6px 9px;font-size:12px}
+details{font-size:13px;margin-top:6px}summary{cursor:pointer;color:var(--blue);font-weight:600}
+aside{display:grid;gap:10px;min-width:0}
+table{width:100%;border-collapse:collapse;text-align:right;margin:6px 0 0}
+th,td{padding:5px 12px;border-bottom:1px solid #edf0f6;font-size:14px}
+thead th{font-size:12px;color:var(--muted);background:#f3f6fb;font-weight:600}th:nth-child(2){text-align:center}
+tbody th{font-weight:600;text-align:center}tbody tr:last-child>*{border-bottom:0}
+.atm{color:#2146ac;background:#eaf0ff;font-weight:650}.atm th{box-shadow:inset 0 -2px #3666df}
+.chain{padding-bottom:7px}.nearest{font-size:12px;color:var(--blue);display:flex;gap:5px;align-items:center}
+.nearest:before{content:"";background:#3666df;width:7px;height:7px;border-radius:50%}
+.levels h3{font-size:14px}.prices{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:7px;font-size:12px;color:var(--muted);font-weight:600;margin-top:6px}
+.prices input,.prices output{display:block;width:100%;padding:5px 6px;margin-top:3px;border-radius:5px;font:600 16px/1.2 "Segoe UI",sans-serif}
+.prices input{border:1px solid #9cabc3;color:var(--ink);min-width:0}
+.prices output{color:var(--green);background:#e9f8f3;text-align:center;border:1px solid transparent}
+.prices .sl{color:var(--red);background:#fff1f2}.prices label{min-width:0}.note{font-size:12px;margin-top:6px}
+footer{font-size:12px;padding:8px 0}footer details{margin:0 0 4px;font-size:12px}footer summary{color:#455570}footer p{margin-top:4px;font-size:12px}
+@media(max-height:760px) and (min-width:801px){.bar{padding:8px 0}nav{min-height:42px}article,.levels{padding-block:9px}td,th{padding-block:4px}.chart svg{max-height:34vh}.metrics b{font-size:18px}.metrics>div{padding-block:5px}}
+@media(max-width:1000px){:root{--pad:10px}.metrics>div{padding:6px}.metrics b{font-size:17px}.metrics>div,.mini{font-size:12px}}
+body{overflow-wrap:anywhere}
+.prices output{overflow-wrap:anywhere}
+.chain summary{display:flex;align-items:center;justify-content:space-between;gap:4px;list-style:none;color:var(--ink);font-size:16px}
+.chain summary::-webkit-details-marker{display:none}
+.chain summary:after{content:"+";color:var(--blue)}
+.chain[open] summary:after{content:"−"}.chain .nearest{margin-left:auto;font-weight:400}
+.chain{margin:0;padding-bottom:10px}
+@media(max-width:960px){
+  main{grid-template-columns:minmax(0,1.45fr) minmax(290px,1fr);gap:8px}
+  .total{font-size:12px}.bar{padding:8px 0;gap:6px}
+  .switch button{padding:7px 9px;gap:6px;min-height:44px}button strong{font-size:15px}
+  .metrics{gap:4px}.metrics>div{padding:5px;font-size:11px}
+  .metrics b{font-size:16px}.facts{gap:5px 10px}
+  .chart svg{font-size:21px;max-height:none}
+  .chart text.axis{font-size:17px}
+  th,td{padding:6px}
+  .nearest,.info,.note{font-size:11px}
+  .prices{gap:4px}.prices input,.prices output{padding:8px 4px}
+}
+@media(min-width:701px) and (max-width:835px){
+  .metrics{grid-template-columns:1fr 1fr}
+  .metrics .entry{grid-column:1/-1}
+  .metrics>div{display:grid;grid-template-columns:1fr auto;align-items:center}
+  .metrics b{grid-row:1/3;grid-column:2}.metrics span{grid-column:1}
+  .chart text.axis{display:none}.chart svg{font-size:24px}
+}
+@media(max-width:700px){
+  main{grid-template-columns:minmax(0,1fr)}
+  nav,.bar,main,footer{width:calc(100% - 20px)}
+  .bar{position:sticky;top:0;z-index:1;background:#f2f5fa}
+  .brand{font-size:15px;gap:5px}.brand svg{width:22px}
+  .info{flex-direction:column;align-items:end;gap:2px}
+  .info time,small{font-size:10px}small{letter-spacing:.25px}
+  .switch{width:100%}.switch button{flex:1;justify-content:space-between;font-size:12px}
+  .total{width:100%;text-align:center}
+  article,.levels{padding-block:10px}
+  aside{gap:8px}.levels{grid-row:1}
+  .chain summary,footer summary{min-height:30px}
+  .chart svg{font-size:20px}
+  .mini{gap:4px 9px}.facts{display:grid;grid-template-columns:1fr 1fr}
+  .facts{gap:3px 8px;padding:5px 0}.facts span:last-child{grid-column:1/-1}
+  .mini{margin-bottom:4px}.metrics{margin-block:5px}.caption{margin-top:5px}
+  article,.levels,.chain{padding-block:7px}
+  .note{margin-top:4px}footer{padding:4px 0;font-size:11px}
+  footer summary{display:flex;align-items:center;gap:6px}
+  footer summary::before{content:"+"}footer details[open] summary::before{content:"−"}
+  .prices input,.prices output{padding:10px 6px}
+  .note{font-size:12px}
+  h1{font-size:17px}
+}
+@media(max-width:490px){
+  .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .metrics .entry{grid-column:1/-1}
+  .metrics>div{display:grid;grid-template-columns:1fr auto;align-items:center;padding:6px 7px}
+  .metrics b{grid-row:1/3;grid-column:2}.metrics span{grid-column:1}
+  .chart svg{font-size:27px}
+  .chart text.axis,.chart svg text[fill="#627184"]:nth-of-type(even){display:none}
+  .chart svg text[fill="#627184"]{transform:translateY(5px)}
+  .facts{font-size:11px}
+}
+@media(max-width:370px){
+  nav{gap:2px}.brand{font-size:14px}.brand svg{display:none}
+  .switch button{padding-inline:5px;gap:2px;font-size:11px}
+  button strong{font-size:14px}.total{font-size:11px}
+  .metrics>div{padding:5px 4px}.metrics b{font-size:14px}.metrics span{font-size:10px}
+  .prices{font-size:11px}.nearest{font-size:10px}
+}
+@media(max-height:600px) and (min-width:801px){
+  .chart svg{max-height:clamp(160px,calc(100vh - 380px),202px);font-size:18px}
+  .bar{padding:5px 0}.metrics,.mini{margin-block:5px}.caption{margin-top:5px}
+  .facts,footer{padding-block:5px}
+}
+.windows{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;width:min(1260px,96%);margin:0 auto 8px;padding:0}
+.windows li{background:white;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:12px;color:var(--muted)}
+.windows time{float:right;font-size:11px}
+.windows b{color:var(--ink);display:block}
+.windows .filled{background:#e7efff;border-color:#cbdafa}
+.windows .filled b{color:var(--blue)}
+.windows .watch{background:#e7faf3;border-color:#a1ddc8}
+.windows .watch b{color:var(--green)}
+@media(max-width:960px){.windows time{float:none;display:block}.windows li{padding:4px 6px}}
+@media(max-width:700px){.windows{width:calc(100% - 20px);gap:3px}.windows li{padding:4px;font-size:10px;text-align:center}.windows time span{display:block}.windows time{font-size:10px}.windows b{margin:3px 0}}
+.counts{margin:4px 0 0;border-top:1px solid #182e511c;padding-top:3px;font-size:12px}
+.counts summary{display:flex;align-items:center;gap:5px;color:var(--muted);font-weight:400;list-style:none}
+.counts summary::-webkit-details-marker{display:none}
+.counts summary:after{content:"+";color:var(--blue);font-weight:700}
+.counts[open] summary:after{content:"−"}
+.counts strong{color:var(--ink);margin-right:auto}
+.counts .split{font-size:11px;margin-top:4px}
+@media(max-width:960px){
+ .counts,.counts .split{font-size:11px}
+ .counts summary{flex-wrap:wrap;gap:0 3px}
+ .counts strong{width:100%}
+}
+@media(max-width:700px){
+ .counts summary{justify-content:center}
+ .counts,.counts .split{font-size:10px}
+ .counts span{display:none}
+ .counts[open] span{display:block}
+ .counts strong{width:auto;margin:0}
+}
+.outcome{display:block;font-weight:600;margin-top:2px}
+.hits{width:min(1260px,96%);margin:0 auto 8px;background:white;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.hits summary{display:grid;grid-template-columns:repeat(3,1fr) auto;align-items:center;color:var(--muted);list-style:none}
+.hits summary::-webkit-details-marker{display:none}
+.hits summary:after{content:"Breakdown +";color:var(--blue);font-size:12px}
+.hits[open] summary:after{content:"Breakdown −"}
+.hits b{color:var(--ink);padding:0 5px;font-size:15px}
+.hits td,.hits th{text-align:center;font-size:12px}
+.hits .side-CE{color:#234ebc;font-weight:600}.hits .side-PE{color:#7743a8;font-weight:600}
+.hits tbody tr:nth-child(3)>*{border-top:2px solid var(--line)}
+.hit-grid{overflow-x:auto}
+.hits th small,.buy-price time{color:var(--muted);font:400 12px 'Segoe UI',sans-serif;letter-spacing:0}
+.hits th small{display:block;background:none;border:0;padding:0}
+.buy-price strong{font-size:14px;color:var(--blue)}
+.buy-price div+div{margin-top:3px}
+.buy-price time{margin-left:4px}
+@media(max-width:850px){.hits th,.hits td{padding-inline:2px}.buy-price time{display:block;margin:0}}
+@media(max-width:520px){
+ .hits .buy-price strong,.hits th small,.hits time{font-size:11px}
+ .hits td span{white-space:normal}
+ .hits tbody tr,.hits thead tr{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));align-items:stretch}
+ .hits tr>*{grid-column:span 3}
+ .hits tr>*:nth-child(-n+3){grid-column:span 4;background:#f3f6fb}
+ .hits thead tr>*:nth-child(n+4){display:none}
+ .hits td[data-label]::before{content:attr(data-label);display:block;color:var(--muted)}
+}
+.hits p{font-size:12px;margin:6px 0 0}.hits td span,.outcome span{white-space:nowrap}
+@media(max-width:700px){
+ .hits{width:calc(100% - 20px);padding:6px 3px;font-size:12px}
+ .hits summary{text-align:center}
+ .hits summary div span,.hits td span{display:block}
+ .hits summary:after{content:"+"}.hits[open] summary:after{content:"−"}
+ .hits b{font-size:13px;padding:0 2px}.hits th,.hits td{padding:4px 1px;font-size:11px}
+ .outcome span{display:block}
+}
+@media(max-width:390px){.hits td,.hits th,.outcome{font-size:10px}.hits summary{font-size:11px}.hits td span{white-space:normal}}
+</style></head>
+<body>
+<header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
+<div class="info"><small>OFFLINE DEMO · SYNTHETIC DATA</small><time>Sample session · 05 Jan 2026 · 15:11:00 IST</time><small>MySQL · saved</small></div></nav></header>
+<div class="bar"><div class="switch" aria-label="Select index"><button type="button" aria-controls="NIFTY" aria-pressed="true">NIFTY<strong>25,020.00</strong></button><button type="button" aria-controls="SENSEX" aria-pressed="false">SENSEX<strong>81,940.00</strong></button></div><div class="total">Combined · 2/5 entry signals · Closed ₹+534.00 · Losses ₹121.00</div></div>
+<ol class="windows" aria-label="Five paper signal windows in IST"><li class="filled"><time>09:30<span>–10:30</span></time><b>NIFTY CE</b><span>09:36 · Buy ₹24.05<span class="outcome">Time <span class="profit">+13.90 pts</span></span></span><details class="counts"><summary><strong>1 signal</strong><span>1 breakout</span></summary><div class="split"><div>NIFTY · 1 CE / 0 PE</div><div>SENSEX · 0 CE / 0 PE</div></div></details></li><li class="filled"><time>10:30<span>–11:30</span></time><b>SENSEX PE</b><span>10:41 · Buy ₹64.05<span class="outcome">Initial SL <span class="loss">-4.05 pts</span></span></span><details class="counts"><summary><strong>1 signal</strong><span>1 breakout</span></summary><div class="split"><div>NIFTY · 0 CE / 0 PE</div><div>SENSEX · 0 CE / 1 PE</div></div></details></li><li class="skip"><time>11:30<span>–12:30</span></time><b>SKIP</b><span>No qualifying signal</span><details class="counts"><summary><strong>0 signals</strong><span>0 breakouts</span></summary><div class="split"><div>NIFTY · 0 CE / 0 PE</div><div>SENSEX · 0 CE / 0 PE</div></div></details></li><li class="skip"><time>12:30<span>–13:30</span></time><b>SKIP</b><span>No qualifying signal</span><details class="counts"><summary><strong>0 signals</strong><span>0 breakouts</span></summary><div class="split"><div>NIFTY · 0 CE / 0 PE</div><div>SENSEX · 0 CE / 0 PE</div></div></details></li><li class="skip"><time>13:30<span>–15:00</span></time><b>SKIP</b><span>No qualifying signal</span><details class="counts"><summary><strong>0 signals</strong><span>0 breakouts</span></summary><div class="split"><div>NIFTY · 0 CE / 0 PE</div><div>SENSEX · 0 CE / 0 PE</div></div></details></li></ol>
+<details class="hits"><summary><div>SL hits <b>1</b> <span class="loss">-4.05 pts</span></div><div>TR hits <b>0</b> <span class="muted">0.00 pts</span></div><div>Time exits <b>1</b> <span class="profit">+13.90 pts</span></div></summary><div class="hit-grid"><table><thead><tr><th scope="col">Index</th><th scope="col">Call / Put</th><th scope="col">Buy price · IST</th><th scope="col">Initial SL</th><th scope="col">Trailing SL</th><th scope="col">TR</th><th scope="col">Time</th></tr></thead><tbody><tr><th scope="row">NIFTY<small>Strike 25,000</small></th><td class="side-CE">CE</td><td class="buy-price"><div><strong>₹24.05</strong> <time>09:36</time></div></td><td data-label="Initial SL"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="Trailing SL"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="TR"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="Time"><b>1</b> <span class="profit">+13.90 pts</span></td></tr><tr><th scope="row">NIFTY<small>Strike 25,000</small></th><td class="side-PE">PE</td><td class="buy-price">—</td><td data-label="Initial SL"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="Trailing SL"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="TR"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="Time"><b>0</b> <span class="muted">0.00 pts</span></td></tr><tr><th scope="row">SENSEX<small>Strike 82,000</small></th><td class="side-CE">CE</td><td class="buy-price">—</td><td data-label="Initial SL"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="Trailing SL"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="TR"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="Time"><b>0</b> <span class="muted">0.00 pts</span></td></tr><tr><th scope="row">SENSEX<small>Strike 82,000</small></th><td class="side-PE">PE</td><td class="buy-price"><div><strong>₹64.05</strong> <time>10:41</time></div></td><td data-label="Initial SL"><b>1</b> <span class="loss">-4.05 pts</span></td><td data-label="Trailing SL"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="TR"><b>0</b> <span class="muted">0.00 pts</span></td><td data-label="Time"><b>0</b> <span class="muted">0.00 pts</span></td></tr></tbody></table></div><p>SL includes initial and trailing stops. TR means target reached. Points are exit minus entry per option unit, including simulated slippage and excluding fees. Buy prices are simulated option premiums. Only closed trades count toward exit totals.</p></details>
+
+<main id="NIFTY" >
+<article><div class="row"><h1>NIFTY options</h1><span>Expiry 06 Jan 2026</span></div>
+<div class="mini"><span>Strike <b>25,000</b></span><span>50 units</span><span>Index open 25,000.00</span><span class="badge">Paper trade closed</span></div><div class="metrics" data-setup="1" data-entry="24.05" data-stop="4" data-target="13"><div class="entry" aria-label="Simulated BUY CE">Buy CE<b>₹24.05</b><span>09:36</span></div><div class="risk" aria-label="Initial SL ₹20.05">Initial SL<b>₹20.05</b><span>−4 pts</span></div><div class="trail">Trailing SL<b>₹34.00</b><span>Raised 09:44</span></div><div class="reward" aria-label="Initial Target ₹37.05, last target ₹39.05">Target<b>₹39.05</b><span>From ₹37.05</span></div><div aria-label="Simulated SELL CE">Sell CE<b>₹37.95</b><span>09:46 · Time</span></div></div><div class="row caption">Premium · 1 min<b class="profit">Trade P&amp;L ₹+655.00</b></div><div class="chart"><svg viewBox="0 0 900 310" role="img" aria-label="Option candles with simulated buy and sell markers"><path d="M20 80.5263157894737H540.0V60.0H775" fill="none" stroke="#087c66" stroke-width="2" stroke-dasharray="5 5"/><text class="axis" x="782" y="65.0" fill="#087c66">Target 39.05</text><path d="M20 255.0H450.0V201.6315789473684H480.0V183.67105263157896H510.0V165.71052631578948H540.0V147.75H570.0V129.78947368421052H600.0V111.82894736842101H775" fill="none" stroke="#bd4552" stroke-width="2" stroke-dasharray="5 5"/><text class="axis" x="782" y="116.82894736842101" fill="#bd4552">Stop 34.00</text><g stroke="#d86865"><title>09:26 O 23.00 H 23.18 L 21.76 C 21.94</title><path d="M60.0 222.84431160182044V237.4250300814944"/><path d="M60.0 224.69168002287307V235.58766166044177" stroke-width="13" stroke-linecap="butt"/></g><text x="60.0" y="298" text-anchor="middle" fill="#627184">09:26</text><g stroke="#159781"><title>09:27 O 21.94 H 22.54 L 21.76 C 22.36</title><path d="M90.0 229.49433686153816V237.4250300814944"/><path d="M90.0 235.57766166044178V231.35170528259079" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:28 O 22.36 H 23.95 L 22.18 C 23.77</title><path d="M120.0 214.95353126772181V233.18907370364343"/><path d="M120.0 231.3417052825908V216.81089968877444" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:29 O 23.77 H 24.24 L 23.59 C 24.06</title><path d="M150.0 212.03169213081418V218.64826810982706"/><path d="M150.0 216.80089968877445V213.8890605518668" stroke-width="13" stroke-linecap="butt"/></g><text x="150.0" y="298" text-anchor="middle" fill="#627184">09:29</text><g stroke="#d86865"><title>09:30 O 24.06 H 24.24 L 22.77 C 22.95</title><path d="M180.0 212.03169213081418V227.05912411624627"/><path d="M180.0 213.87906055186681V225.22175569519362" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>09:31 O 22.95 H 23.13 L 22.33 C 22.51</title><path d="M210.0 223.364387274141V231.6184577326344"/><path d="M210.0 225.21175569519363V229.78108931158175" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:32 O 22.51 H 23.86 L 22.33 C 23.68</title><path d="M240.0 215.92602241355434V231.6184577326344"/><path d="M240.0 229.77108931158176V217.78339083460696" stroke-width="13" stroke-linecap="butt"/></g><text x="240.0" y="298" text-anchor="middle" fill="#627184">09:32</text><g stroke="#159781"><title>09:33 O 23.68 H 24.91 L 23.50 C 24.73</title><path d="M270.0 205.07338258388538V219.6207592556596"/><path d="M270.0 217.77339083460697V206.93075100493797" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>09:34 O 24.73 H 24.91 L 23.96 C 24.14</title><path d="M300.0 205.07338258388538V214.8617563831561"/><path d="M300.0 206.92075100493798V213.02438796210345" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>09:35 O 24.14 H 24.32 L 23.82 C 24.00</title><path d="M330.0 211.16701954105082V216.30789473684212"/><path d="M330.0 213.01438796210346V214.47052631578947" stroke-width="13" stroke-linecap="butt"/></g><text x="330.0" y="298" text-anchor="middle" fill="#627184">09:35</text><g stroke="#159781"><title>09:36 O 24.00 H 25.93 L 23.82 C 25.75</title><path d="M360.0 194.65263157894736V216.30789473684212"/><path d="M360.0 214.46052631578948V196.51" stroke-width="13" stroke-linecap="butt"/></g><g fill="#087c66"><path d="M360.0 23V213.94736842105263" stroke="#087c66" stroke-dasharray="3 3"/><circle cx="360.0" cy="213.94736842105263" r="6" stroke="white"/><text x="360.0" y="23" text-anchor="middle" font-weight="bold">BUY</text></g><g stroke="#159781"><title>09:37 O 25.75 H 27.68 L 25.57 C 27.50</title><path d="M390.0 176.69210526315788V198.34736842105264"/><path d="M390.0 196.5V178.5494736842105" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:38 O 27.50 H 29.43 L 27.32 C 29.25</title><path d="M420.0 158.7315789473684V180.38684210526316"/><path d="M420.0 178.53947368421052V160.58894736842103" stroke-width="13" stroke-linecap="butt"/></g><text x="420.0" y="298" text-anchor="middle" fill="#627184">09:38</text><g stroke="#159781"><title>09:39 O 29.25 H 31.18 L 29.07 C 31.00</title><path d="M450.0 140.77105263157893V162.42631578947368"/><path d="M450.0 160.57894736842104V142.62842105263155" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:40 O 31.00 H 32.93 L 30.82 C 32.75</title><path d="M480.0 122.81052631578945V144.4657894736842"/><path d="M480.0 142.61842105263156V124.66789473684209" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:41 O 32.75 H 34.68 L 32.57 C 34.50</title><path d="M510.0 104.84999999999997V126.50526315789472"/><path d="M510.0 124.65789473684208V106.7073684210526" stroke-width="13" stroke-linecap="butt"/></g><text x="510.0" y="298" text-anchor="middle" fill="#627184">09:41</text><g stroke="#159781"><title>09:42 O 34.50 H 36.43 L 34.32 C 36.25</title><path d="M540.0 86.88947368421049V108.54473684210524"/><path d="M540.0 106.6973684210526V88.74684210526313" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:43 O 36.25 H 38.18 L 36.07 C 38.00</title><path d="M570.0 68.92894736842103V90.58421052631576"/><path d="M570.0 88.73684210526312V70.78631578947365" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:44 O 38.00 H 38.18 L 37.82 C 38.00</title><path d="M600.0 68.92894736842103V72.62368421052628"/><path d="M600.0 70.77631578947364V70.78631578947365" stroke-width="13" stroke-linecap="butt"/></g><text x="600.0" y="298" text-anchor="middle" fill="#627184">09:44</text><g stroke="#159781"><title>09:45 O 38.00 H 38.18 L 37.82 C 38.00</title><path d="M630.0 68.92894736842103V72.62368421052628"/><path d="M630.0 70.77631578947364V70.78631578947365" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:46 O 38.00 H 38.18 L 37.82 C 38.00</title><path d="M660.0 68.92894736842103V72.62368421052628"/><path d="M660.0 70.77631578947364V70.78631578947365" stroke-width="13" stroke-linecap="butt"/></g><g fill="#a23e51"><path d="M660.0 278V71.28947368421046" stroke="#a23e51" stroke-dasharray="3 3"/><circle cx="660.0" cy="71.28947368421046" r="6" stroke="white"/><text x="660.0" y="278" text-anchor="middle" font-weight="bold">SELL</text></g><g stroke="#159781"><title>09:47 O 38.00 H 38.18 L 37.82 C 38.00</title><path d="M690.0 68.92894736842103V72.62368421052628"/><path d="M690.0 70.77631578947364V70.78631578947365" stroke-width="13" stroke-linecap="butt"/></g><text x="690.0" y="298" text-anchor="middle" fill="#627184">09:47</text><g stroke="#159781"><title>09:48 O 38.00 H 38.18 L 37.82 C 38.00</title><path d="M720.0 68.92894736842103V72.62368421052628"/><path d="M720.0 70.77631578947364V70.78631578947365" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>09:49 O 38.00 H 38.18 L 37.82 C 38.00</title><path d="M750.0 68.92894736842103V72.62368421052628"/><path d="M750.0 70.77631578947364V70.78631578947365" stroke-width="13" stroke-linecap="butt"/></g></svg></div><div class="facts"><span>ATR (5) <b>1.04</b></span><span>Net reward/risk <b>2.51×</b></span><span>Exposure <b>₹1,242.50</b></span><span>Planned risk <b>₹242.50</b></span><span>Index P&amp;L <b>₹+655.00</b></span></div>
+</article>
+<aside><details class="chain" open><summary>Option chain<span class="nearest">Nearest strike highlighted</span></summary>
+<table><thead><tr><th>Call ₹</th><th>Strike</th><th>Put ₹</th></tr></thead><tbody><tr class=""><td>170.45</td><th>24,850</th><td>0.45</td></tr><tr class=""><td>121.15</td><th>24,900</th><td>1.15</td></tr><tr class=""><td>73.20</td><th>24,950</th><td>3.20</td></tr><tr class="atm"><td>38.00</td><th>25,000</th><td>18.00</td></tr><tr class=""><td>5.75</td><th>25,050</th><td>35.75</td></tr><tr class=""><td>1.65</td><th>25,100</th><td>81.65</td></tr><tr class=""><td>0.55</td><th>25,150</th><td>130.55</td></tr></tbody></table>
+</details>
+<section class="levels" data-day="2026-01-05">
+<h3>Option price calculator</h3>
+<div class="prices">
+<label>Buy price ₹<input id="buy-NIFTY" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Price"></label>
+<label>Initial SL<output class="sl" for="buy-NIFTY">—</output></label>
+<label>Initial target<output class="tr" for="buy-NIFTY">—</output></label>
+</div>
+<p class="note" aria-live="polite"></p>
+</section></aside>
+</main>
+
+<main id="SENSEX" hidden>
+<article><div class="row"><h1>SENSEX options</h1><span>Expiry 08 Jan 2026</span></div>
+<div class="mini"><span>Strike <b>82,000</b></span><span>20 units</span><span>Index open 82,000.00</span><span class="badge">Paper trade closed</span></div><div class="metrics" data-setup="1" data-entry="64.05" data-stop="4" data-target="13"><div class="entry" aria-label="Simulated BUY PE">Buy PE<b>₹64.05</b><span>10:41</span></div><div class="risk" aria-label="Initial SL ₹60.05">Initial SL<b>₹60.05</b><span>−4 pts</span></div><div class="trail">Trailing SL<b>—</b><span>Not raised</span></div><div class="reward" aria-label="Initial Target ₹77.05, last target ₹77.05">Target<b>₹77.05</b><span>+13 pts</span></div><div aria-label="Simulated SELL PE">Sell PE<b>₹60.00</b><span>10:43 · Stop</span></div></div><div class="row caption">Premium · 1 min<b class="loss">Trade P&amp;L ₹-121.00</b></div><div class="chart"><svg viewBox="0 0 900 310" role="img" aria-label="Option candles with simulated buy and sell markers"><path d="M20 60.0H775" fill="none" stroke="#087c66" stroke-width="2" stroke-dasharray="5 5"/><text class="axis" x="782" y="65.0" fill="#087c66">Target 77.05</text><path d="M20 209.1228070175439H775" fill="none" stroke="#bd4552" stroke-width="2" stroke-dasharray="5 5"/><text class="axis" x="782" y="214.1228070175439" fill="#bd4552">Stop 60.05</text><g stroke="#d86865"><title>10:31 O 63.00 H 63.18 L 61.76 C 61.94</title><path d="M60.0 181.63931266012543V194.10146520685532"/><path d="M60.0 183.21826002854647V192.53251783843425" stroke-width="13" stroke-linecap="butt"/></g><text x="60.0" y="298" text-anchor="middle" fill="#627184">10:31</text><g stroke="#159781"><title>10:32 O 61.94 H 62.54 L 61.76 C 62.36</title><path d="M106.0 187.32309493338846V194.10146520685532"/><path d="M106.0 192.52251783843425V188.91204230180952" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>10:33 O 62.36 H 63.95 L 62.18 C 63.77</title><path d="M152.0 174.8950559643146V190.48098967023057"/><path d="M152.0 188.90204230180953V176.48400333273565" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>10:34 O 63.77 H 64.24 L 63.59 C 64.06</title><path d="M198.0 172.39775755670118V178.0529507011567"/><path d="M198.0 176.47400333273566V173.9867049251223" stroke-width="13" stroke-linecap="butt"/></g><text x="198.0" y="298" text-anchor="middle" fill="#627184">10:34</text><g stroke="#d86865"><title>10:35 O 64.06 H 64.24 L 62.77 C 62.95</title><path d="M244.0 172.39775755670118V185.24171651860902"/><path d="M244.0 173.9767049251223V183.67276915018797" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>10:36 O 62.95 H 63.13 L 62.33 C 62.51</title><path d="M290.0 182.08382178176691V189.13858285740235"/><path d="M290.0 183.66276915018798V187.56963548898128" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#159781"><title>10:37 O 62.51 H 63.86 L 62.33 C 63.68</title><path d="M336.0 175.7262449778467V189.13858285740235"/><path d="M336.0 187.55963548898129V177.31519234626774" stroke-width="13" stroke-linecap="butt"/></g><text x="336.0" y="298" text-anchor="middle" fill="#627184">10:37</text><g stroke="#159781"><title>10:38 O 63.68 H 64.91 L 63.50 C 64.73</title><path d="M382.0 166.45048443966806V178.8841397146888"/><path d="M382.0 177.30519234626775V168.03943180808915" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>10:39 O 64.73 H 64.91 L 63.96 C 64.14</title><path d="M428.0 166.45048443966806V174.81661589203617"/><path d="M428.0 168.02943180808916V173.24766852361512" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>10:40 O 64.14 H 64.32 L 63.82 C 64.00</title><path d="M474.0 171.658721155194V176.05263157894734"/><path d="M474.0 173.23766852361513V174.4836842105263" stroke-width="13" stroke-linecap="butt"/></g><text x="474.0" y="298" text-anchor="middle" fill="#627184">10:40</text><g stroke="#d86865"><title>10:41 O 64.00 H 64.18 L 62.32 C 62.50</title><path d="M520.0 172.8947368421052V189.21052631578948"/><path d="M520.0 174.4736842105263V187.6415789473684" stroke-width="13" stroke-linecap="butt"/></g><g fill="#087c66"><path d="M520.0 23V174.03508771929825" stroke="#087c66" stroke-dasharray="3 3"/><circle cx="520.0" cy="174.03508771929825" r="6" stroke="white"/><text x="520.0" y="23" text-anchor="middle" font-weight="bold">BUY</text></g><g stroke="#d86865"><title>10:42 O 62.50 H 62.68 L 60.82 C 61.00</title><path d="M566.0 186.05263157894737V202.36842105263156"/><path d="M566.0 187.6315789473684V200.7994736842105" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>10:43 O 61.00 H 61.18 L 59.32 C 59.50</title><path d="M612.0 199.21052631578948V215.52631578947367"/><path d="M612.0 200.78947368421052V213.95736842105262" stroke-width="13" stroke-linecap="butt"/></g><text x="612.0" y="298" text-anchor="middle" fill="#627184">10:43</text><g fill="#a23e51"><path d="M612.0 278V209.56140350877192" stroke="#a23e51" stroke-dasharray="3 3"/><circle cx="612.0" cy="209.56140350877192" r="6" stroke="white"/><text x="612.0" y="278" text-anchor="middle" font-weight="bold">SELL</text></g><g stroke="#d86865"><title>10:44 O 59.50 H 59.68 L 57.82 C 58.00</title><path d="M658.0 212.36842105263156V228.68421052631578"/><path d="M658.0 213.94736842105263V227.11526315789473" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>10:45 O 58.00 H 58.18 L 56.32 C 56.50</title><path d="M704.0 225.52631578947367V241.8421052631579"/><path d="M704.0 227.10526315789474V240.27315789473684" stroke-width="13" stroke-linecap="butt"/></g><g stroke="#d86865"><title>10:46 O 56.50 H 56.68 L 54.82 C 55.00</title><path d="M750.0 238.68421052631578V255.0"/><path d="M750.0 240.26315789473685V253.43105263157895" stroke-width="13" stroke-linecap="butt"/></g><text x="750.0" y="298" text-anchor="middle" fill="#627184">10:46</text></svg></div><div class="facts"><span>ATR (5) <b>1.04</b></span><span>Net reward/risk <b>1.81×</b></span><span>Exposure <b>₹1,321.00</b></span><span>Planned risk <b>₹121.00</b></span><span>Index P&amp;L <b>₹-121.00</b></span></div>
+</article>
+<aside><details class="chain" open><summary>Option chain<span class="nearest">Nearest strike highlighted</span></summary>
+<table><thead><tr><th>Call ₹</th><th>Strike</th><th>Put ₹</th></tr></thead><tbody><tr class=""><td>345.00</td><th>81,600</th><td>5.00</td></tr><tr class=""><td>253.00</td><th>81,700</th><td>13.00</td></tr><tr class=""><td>169.00</td><th>81,800</th><td>29.00</td></tr><tr class="atm"><td>89.00</td><th>81,900</th><td>49.00</td></tr><tr class=""><td>36.00</td><th>82,000</th><td>96.00</td></tr><tr class=""><td>12.00</td><th>82,100</th><td>172.00</td></tr><tr class=""><td>4.00</td><th>82,200</th><td>264.00</td></tr></tbody></table>
+</details>
+<section class="levels" data-day="2026-01-05">
+<h3>Option price calculator</h3>
+<div class="prices">
+<label>Buy price ₹<input id="buy-SENSEX" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Price"></label>
+<label>Initial SL<output class="sl" for="buy-SENSEX">—</output></label>
+<label>Initial target<output class="tr" for="buy-SENSEX">—</output></label>
+</div>
+<p class="note" aria-live="polite"></p>
+</section></aside>
+</main>
+
+<footer><details><summary>Risk limits · ₹10,000 capital · ₹2,000 daily budget</summary>
+<p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring after the window filled. The breakout candle start determines the window.</p>
+<p>Scan 09:30–14:59 IST. One lot at a time, up to five setups across both indices. Planned risk capped at 2.5% of available or starting capital, whichever is lower. Two consecutive losses pause entries for the day. Gaps can exceed the planned loss. Assumed charges ₹40.00 per round trip and slippage ₹0.05 per unit per fill.
+Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
+Experimental paper trades · Win probability unknown · Static preview with fictional prices and lot size.</footer>
+<script>
+const buttons = [...document.querySelectorAll('button[aria-controls]')];
+const narrow = matchMedia('(max-width:700px)');
+function sizeChains() {
+    for (const chain of document.querySelectorAll('.chain')) {
+        const key = 'chain-' + chain.closest('main').id + '-' + narrow.matches;
+        let open = !narrow.matches;
+        try { open = (sessionStorage.getItem(key) ?? String(open)) === 'true'; } catch {}
+        chain.open = open;
+        chain.ontoggle = () => {
+            try { sessionStorage.setItem(key, String(chain.open)); } catch {}
+        };
+    }
+}
+sizeChains();
+narrow.addEventListener('change', sizeChains);
+function selectIndex(id) {
+    for (const button of buttons) {
+        const panel = document.getElementById(button.getAttribute('aria-controls'));
+        panel.hidden = panel.id !== id;
+        button.setAttribute('aria-pressed', String(!panel.hidden));
+    }
+}
+function fromHash() {
+    const id = location.hash.slice(1);
+    selectIndex(buttons.some(b => b.getAttribute('aria-controls') === id) ? id : 'NIFTY');
+}
+for (const button of buttons) button.addEventListener('click', () => {
+    const id = button.getAttribute('aria-controls');
+    selectIndex(id);
+    history.replaceState(null, '', '#' + id);
+});
+window.addEventListener('hashchange', fromHash);
+fromHash();
+function calculator(panel) {
+const config = panel.querySelector('[data-entry]')?.dataset;
+const input = panel.querySelector('input');
+if (!config) {
+    input.disabled = true;
+    panel.querySelector('.note').textContent = 'Adaptive levels require a qualifying entry signal.';
+    return;
+}
+const entry = config.entry;
+const key = [panel.id, panel.querySelector('.levels').dataset.day, config.setup, entry].join('-');
+const stop = Number(config.stop) * 100, target = Number(config.target) * 100;
+const rupees = paise => '₹' + (paise / 100).toFixed(2);
+function updatePrices() {
+    const price = Math.round(input.valueAsNumber * 100);
+    const valid = input.validity.valid && Number.isSafeInteger(price + target) && price > stop;
+    panel.querySelector('.sl').textContent = valid ? rupees(price - stop) : '—';
+    panel.querySelector('.tr').textContent = valid ? rupees(price + target) : '—';
+    panel.querySelector('.note').textContent = !valid
+        ? 'Enter a premium above ₹' + config.stop + ' with up to two decimal places.'
+        : Number(entry) === input.valueAsNumber
+            ? 'Edit the buy price to preview your stop and target.'
+            : 'Preview only. Your paper trade stays unchanged.';
+}
+input.value = entry;
+try { input.value = sessionStorage.getItem(key) || entry; } catch {}
+input.addEventListener('input', () => {
+    updatePrices();
+    try { sessionStorage.setItem(key, input.value); } catch {}
+});
+updatePrices();
+}
+document.querySelectorAll('main').forEach(calculator);
+</script>
+</body></html>
+
+

@@ -1,0 +1,6 @@
+mysql.local.json
+__pycache__/
+saved_breakdown_*.html
+
+upstox.token.local
+mysql.password.local

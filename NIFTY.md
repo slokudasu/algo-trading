@@ -1,0 +1,108 @@
+﻿# NIFTY and SENSEX scheduled breakout experiment
+
+Run from PowerShell with Python 3.13. No keys or network access needed.
+
+Save three raw Kite Connect historical API JSON responses for the same single trading day at minute interval. Use NIFTY 50 spot and one NIFTY call and put of the same expiry and strike. Pick a listed strike nearest the 09:15 spot open, using the lower strike on ties. Choose the nearest listed expiry before replay. This selection is manual. Verify the instrument identities and lot size independently because the candle payload does not identify the contract.
+
+Supply 09:15 through 15:10 IST inclusive for a complete day. Replays ending at 10:30 only cover the morning. The simulator checks for missing candles as it uses them. It cannot detect an incorrect interval if the timestamps happen to match.
+
+https://kite.trade/docs/connect/v3/historical/
+https://kite.trade/docs/connect/v3/market-quotes/
+
+Example with illustrative costs and quantity only. Replace 10 with the contract lot size, 60 with estimated total round-trip charges in INR and 0.5 with estimated adverse premium points per unit on each fill.
+
+    python nifty.py spot.json ce.json pe.json --lot 10 --fees 60 --slip 0.5
+    python -m unittest
+
+The index high and low from 09:15 through 09:29 define the range. Scan one-minute bars starting from 09:30 through 14:59 IST. A qualifying close must clear the range by at least 10% of its width. Select CE above or PE below. This buffer is experimental. Buy one lot at the following minute open plus slippage if the checks pass.
+
+Five paper signal windows begin at 09:30, 10:30, 11:30, 12:30 and 13:30 IST. The last one ends at 15:00. The signal candle start determines the window, including a 10:29 candle with a 10:30 entry. Each window allows one qualifying trade across both indices. NEXT means scheduled, WATCH means scanning and SKIP means no qualifying entry or a pause. Unused slots expire. No overlapping trades. Ignore index moves through the exit bar and require a later close inside the range before the next breakout. A rejected breakout also needs a reset and does not count toward five. The scanner cannot know the five best trades in advance.
+
+For the selected option, average the last five completed one-minute true ranges, including gaps from the previous close. This requires six candles ending with the breakout minute. Skip a flat market or an average above 4 points. Fix the initial distances at entry.
+
+* Stop distance is twice this average, rounded up to the next half point with a 4-point minimum and an 8-point maximum.
+* Target distance is 13 plus 1.25 times the amount by which the stop distance exceeds 4. Round to the nearest half point, with ties to even. This gives 13–18 points.
+* Skip nonpositive stops. Skip if the net target gain divided by the planned stop loss is below 1.5. Both figures allow for exit slippage and round-trip fees. The buy price includes entry slippage. This comparison measures payoff size and says nothing about the probability of reaching either level.
+
+The default paper strategy applies three additional experimental safeguards.
+
+* Skip trades whose planned loss at the initial stop, including costs, exceeds 2.5% of the smaller of starting and current capital. This starts at ₹250 on ₹10,000. A gap or worse fill can exceed this amount.
+* When a completed candle closes above entry by at least the initial stop distance, raise the next minute's stop to the higher of estimated cost recovery and the close minus that distance. Only move it higher and keep it below the close. The calculator previews initial levels. The chart shows subsequent changes.
+* Stop entering after two consecutive net losses across both indices for the day. A non-losing trade resets this counter.
+
+Both calls and puts must close the breakout minute at or above the mean of their preceding five closes. If the initial target is still untouched, it may be raised once by half the initial stop distance. This requires a rising candle in the first eight held minutes closing in its top quarter, at least 80% of the way to the target, with the new stop covering estimated costs. The change is effective next minute. A reversal can give back gains. None of these filters guarantees fewer stop hits or higher profits.
+
+Exit at the stop, target or the open after ten held bars. A gap below the stop uses the lower open. A gap above target uses the target. Otherwise a bar touching both uses the stop first. Deduct exit slippage and round-trip costs. Exit timestamps identify bars, not exact intrabar fill times.
+
+Defaults are --capital 10000 and --daily-loss 2000 in INR. Each run reconstructs one day. For each long trade, the entire premium including entry slippage plus estimated round-trip fees must fit available capital and the remaining loss budget. Closed losses reduce the daily budget. Profits change the simulated balance but never replenish that budget. The simulator uses the opening fill price for this check. It does not monitor a broker account or enforce live limits.
+
+These are unvalidated parameters. Candle fills omit latency, bid/ask dynamics and liquidity constraints. Evaluate many sessions and reserve unseen dates for validation before considering deployment.
+
+## Compare paper exits
+
+Add `--previous` to the nifty.py command for the earlier adaptive rules without these three safeguards, or `--fixed` for the 10/12 baseline. Use --morning-only to reproduce the earlier unscheduled 09:30–10:19 scanner. The report also shows losing stop exits and days reaching all five trades. Create a CSV with one row per trading day. File paths are relative to the CSV. Use the same contract selection method across dates, include losing and no-trade sessions and supply realistic costs and lot sizes.
+
+    spot,ce,pe,lot,fees,slip
+    day1/spot.json,day1/ce.json,day1/pe.json,50,40,0.05
+
+Append columns `sensex_spot,sensex_ce,sensex_pe,sensex_lot` for a combined replay with synchronized sessions. Both use the same costs. Run `python compare_exits.py sessions.csv`. Each day starts with the same simulated budget. Win rate counts only trades with positive net results divided by all completed trades. Mean daily profit includes no-trade days. The report separates exits at the initial and raised stops, including profitable trailing exits in the stop-hit rate. Compare the Adaptive row against Risk controls only on unseen dates. Inspect average profit per trade, worst day and losing days alongside the daily mean.
+
+## Signal dashboard
+
+Run `python dashboard.py --open` for synthetic scenarios. Select **Daily pause** for an example where the pause skips a later winner. The generated signals.html works offline.
+
+To generate replay.html from a saved session, replace the example contract details and costs below with the actual inputs. The chart labels use your strike and expiry and cannot verify them from candles.
+
+    python dashboard.py --files spot.json ce.json pe.json --strike 25000 --expiry 2026-01-06 --lot 50 --fees 40 --slip 0.05 --open
+
+The chart shows the selected option around the simulated trade. Hover over candles for OHLC. Times identify bar starts. The report is static and must be regenerated when inputs change.
+
+## Upstox NIFTY and SENSEX monitor
+
+### Save and reopen a daily breakdown
+
+Use a local MySQL database named algo_trading on 127.0.0.1 port 3306. Set MYSQL_USER, MYSQL_DATABASE and MYSQL_PASSWORD as needed. The password can also be stored in the ignored file mysql.password.local.
+
+    python -m pip install -r requirements.txt
+    python upstox_dashboard.py --demo --mysql
+
+The demo writes the fictional 5 January 2026 session once when Python generates the page. Refreshing the static HTML does not write anything. Every run that produces a complete breakdown saves it automatically, including a plain `--demo` run; only `--history` skips MySQL. To reopen the saved demo without a broker token, use
+
+    python upstox_dashboard.py --saved 2026-01-05 --demo
+
+For Upstox paper signals, run the following command. The standard monitor also enables saving automatically when `mysql.local.json` exists.
+
+    python upstox_dashboard.py --mysql
+
+Keep the server and dashboard open. A complete refresh saves four rows together, one for each index and CE or PE combination. Check the header for the save status. Feed failures or missing signal windows leave the previous breakdown intact. A failed write is retried with the next complete refresh. A saved day reflects its last successful snapshot and can include an open paper trade.
+
+Each IST date has separate `demo` and `paper` rows. Repeated saves update the day's breakdown, including recalculations after a change in fees or slippage. The table stores expiry, strike, lot, entry count, initial and trailing SL, target and time-exit counts and points, net INR, and individual trade details in `trades_json`. Calculator edits stay in the browser. To see a saved Upstox breakdown, substitute its trading date below. Each report is a local HTML file.
+
+    python upstox_dashboard.py --saved 2026-01-05
+
+### Run the monitor
+
+Use the NIFTY and SENSEX buttons on the same page. Switching the view leaves the simulation unchanged. Each index uses its own spot candles, nearest listed expiry, opening strike, option prices and lot size. The dashboard uses both feeds and shares the ₹10,000 capital, ₹2,000 daily loss budget, five-setup cap and single open position. If either feed fails, shared paper signals pause. Simultaneous qualifying breakouts give NIFTY first consideration. After a position closes, each index must return inside its own opening range before qualifying again.
+
+SENSEX uses the same experimental thresholds as NIFTY. Neither has been validated using real trading sessions. On phones the option chain starts collapsed. Tap its heading to expand it.
+
+Run `python upstox_dashboard.py --demo` for a sample session. The option price calculator uses the distances from the qualifying signal. Enter another fill to preview those distances at a different premium. For example, an average true range of 3 and buy price of ₹100 give a ₹94 stop and ₹115.50 target. An edited price only changes the calculator and stays in the browser tab for that session date. Paper trades always use their own simulated buy price, including entry slippage.
+
+Set UPSTOX_TOKEN or save your read-only Analytics Token in upstox.token.local beside the script. Keep both credential files private.
+
+As of December 2026 that token is only accepted by the v3 historical candle API; the v2 option contract and option chain endpoints answer 401 (`UDAPI100050`). The monitor therefore reads contract metadata (expiry, strike, lot size, instrument key) from Upstox's public BOD instrument file at `assets.upstox.com`, which needs no token, and builds chain premiums and signals from 1-minute candles. The file downloads once and caches as `instruments.local.json` for 12 hours, and chain premiums cache for 10 seconds so every page refresh shows fresh quotes while staying well under the rate limit. If Upstox restores token access to the contract endpoints, the original v2 path is tried first and the fallback only runs on a 401 or 403.
+
+On a day with no session — weekends and exchange holidays — the monitor keeps showing real quotes and the option chain from the last session, with `Waiting for a regular session` in the signal panel and `No session` in the window list. It never claims to have checked a day the market was closed, and it never saves such a day to MySQL. On a trading day it reads the live intraday feed first and falls back to the dated feed for the same day, so the session still loads after the market closes.
+
+    python upstox_dashboard.py
+
+The browser opens a local address printed in your terminal. The page refreshes every 20 seconds while open. Stop the process with Ctrl+C. On an API error, refresh manually after resolving it.
+
+To check a past NIFTY index session, use a past trading date.
+
+    python upstox_dashboard.py --history 2026-01-05
+    python upstox_dashboard.py --history 2026-01-05 --index SENSEX
+
+The monitor polls the nearest listed expiry and shows seven strikes near spot when available. The highlighted row follows spot. The paper strategy uses the listed strike closest to the 09:15 index open. It uses the rules above with estimated round-trip fees of INR 40 and slippage of 0.05 premium points per fill by default. Change these to reflect actual costs with --fees and --slip.
+
+The monitor reconstructs the session each time. The upcoming minute's opening price is only displayed when the bar arrives. Stops and targets are evaluated on completed bars so exits are delayed. A start after the trading window can show an earlier simulated trade. Request time is not a guarantee of quote freshness. Do not use these paper fills as executable quotes. The monitor does not connect to Groww or track real trades. Historical mode summarizes one index day and does not fetch expired contracts.
