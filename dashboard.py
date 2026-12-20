@@ -25,7 +25,7 @@ def demo(direction, premium=24):
 
 
 def demo_limit():
-    """Fictional breakouts in five windows exercise the daily pause."""
+    """Fictional breakouts in five windows exercise the five-entry cap."""
     spot, _, _ = demo(0)
     times = sorted(spot)
     ce = dict.fromkeys(times, (24, 24.5, 23.5, 24))
@@ -142,7 +142,7 @@ def main():
             parser.error('Use --files with contract details')
         mode = 'Synthetic demo · Fictional prices and lot size'
         panels = {name:panel(d,25000,date(2026,1,6),50,40,.05) for name,d in
-                  [('Call breakout',demo(1)),('Put breakdown',demo(-1)),('Daily pause',demo_limit()),
+                  [('Call breakout',demo(1)),('Put breakdown',demo(-1)),('Five windows',demo_limit()),
                    ('Budget skip',demo(1,45)),('No breakout',demo(0))]}
     options = ''.join(f'<option>{name}</option>' for name in panels)
     content = ''.join(f'<section {"" if i==0 else "hidden"}>{body}</section>' for i,body in enumerate(panels.values()))

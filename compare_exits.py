@@ -11,6 +11,7 @@ def compare(manifest, *, daily=False):
     modes = {"Fixed 10/12": {"fixed": True}, "Previous adaptive": {"guarded": False},
              "Risk controls only": {"momentum": False}, "Morning only": {"morning_only": True}, "Adaptive": {}}
     if daily:
+        modes["Trend, volume and momentum"] = {"filtered": True}
         modes["Confirmed option breakout"] = {"confirmed": True}
     results = {name: [] for name in modes}
     days = set()

@@ -13,7 +13,6 @@ TARGET_POINTS = 12
 MIN_NET_RATIO = 1.5
 BREAKOUT_BUFFER = 0.10
 RISK_FRACTION = 0.025
-LOSS_STREAK_LIMIT = 2
 SCAN_END = 345  # 15:00 IST, in minutes after 09:15
 MORNING_END = 65  # 10:20 IST
 WINDOWS = ((15, 75), (75, 135), (135, 195), (195, 255), (255, SCAN_END))
@@ -80,9 +79,16 @@ def read(path):
     return parse_candles(candles)
 
 
+class CandleSeries(dict):
+    """Keep OHLC tuples compatible with charts and store optional volume by time."""
+    def __init__(self):
+        super().__init__()
+        self.volume = {}
+
+
 def parse_candles(candles):
-    bars = {}
-    for stamp, o, h, low, c, *_ in candles:
+    bars = CandleSeries()
+    for stamp, o, h, low, c, *extra in candles:
         t = datetime.fromisoformat(stamp)
         if t.tzinfo is None or t.second or t.microsecond:
             raise ValueError("Expected timezone-aware minute timestamps")
@@ -92,16 +98,52 @@ def parse_candles(candles):
         if not low <= min(o, c) <= max(o, c) <= h:
             raise ValueError(f"Inconsistent OHLC at {t}")
         bars[t] = o, h, low, c
+        if extra and isinstance(extra[0], (float, int)) and math.isfinite(extra[0]) and extra[0] >= 0:
+            bars.volume[t] = extra[0]
     return bars
 
 
-def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False):
+def entry_filter(spot, option, start, i, side):
+    """Return a rejection reason using only completed regular-session minutes."""
+    times = [start + k * MINUTE for k in range(i + 1)]
+    volume = getattr(option, "volume", {})
+    if any(t not in option or t not in volume for t in times):
+        return "missing option volume or candles"
+    if any(t not in spot for t in times[-11:]):
+        return "missing index candles"
+    direction = 1 if side == "CE" else -1
+    prices = [spot[t][3] for t in times[-11:]]
+    end = (i + 1) // 5 * 5 - 1
+    if (direction * (prices[-1] - prices[-2]) <= 0 or
+            direction * (spot[times[end]][3] - spot[times[end-5]][3]) <= 0):
+        return "1m and 5m trends disagree"
+    travel = math.fsum(abs(b-a) for a, b in zip(prices, prices[1:]))
+    if not travel or direction * (prices[-1] - prices[0]) < 0.35 * travel:
+        return "sideways index"
+    opened, high, low, close = spot[times[-1]]
+    if direction * (close-opened) <= 0 or direction * (close-(high+low)/2) < (high-low)/4:
+        return "weak breakout candle"
+    bars = [option[t] for t in times]
+    volumes = [volume[t] for t in times]
+    if volumes[-1] <= 0 or volumes[-1] <= math.fsum(volumes[-6:-1]) / 5:
+        return "weak option volume"
+    vwap = math.fsum(sum(b[1:4]) * v / 3 for b, v in zip(bars, volumes)) / math.fsum(volumes)
+    if bars[-1][3] <= vwap:
+        return "option below VWAP"
+    moves = [b[3]-a[3] for a, b in zip(bars[-15:-1], bars[-14:])]
+    change = math.fsum(abs(x) for x in moves)
+    if not change or not 55 <= 100 * math.fsum(max(x, 0) for x in moves) / change <= 80:
+        return "option RSI outside 55-80"
+    return None
+
+
+def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False):
     return simulate_indices({"NIFTY": (spot, ce, pe, lot)}, fees, slip, capital,
                             daily_loss, as_of=as_of, fixed=fixed, guarded=guarded, momentum=momentum,
-                            morning_only=morning_only, confirmed=confirmed)["NIFTY"]
+                            morning_only=morning_only, confirmed=confirmed, filtered=filtered)["NIFTY"]
 
 
-def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False):
+def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False):
     """With as_of, use only closed bars for signals and allow an unfinished trade."""
     if not all(math.isfinite(x) and x > 0 for x in (capital, daily_loss)):
         raise ValueError("Capital and daily loss limit must be positive")
@@ -158,9 +200,13 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                         days[name].breakouts.append((window, side))
                         ready = False
 
-    def evaluate(i, side, option, lot, cash, remaining):
+    def evaluate(i, side, spot, option, lot, cash, remaining):
         entry_time = start + (i + 1) * MINUTE
-        if confirmed:
+        if filtered:
+            reason = entry_filter(spot, option, start, i, side)
+            if reason:
+                return dict(status="Skipped: " + reason, side=side, net_inr=0, ending_inr=cash)
+        if confirmed or filtered:
             # Use only completed bars, before looking up the entry price.
             opened, _, _, closed = bar(option, i)
             prior_high = max(bar(option, k)[1] for k in range(i - 5, i))
@@ -250,7 +296,6 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
 
     armed = dict.fromkeys(instruments, True)
     portfolio = Session()
-    loss_streak = 0
     used = set()
     i = 15
     while i < scan_end:
@@ -279,19 +324,15 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
             if window in used:
                 continue
             option = ce if side == "CE" else pe
-            result = evaluate(i, side, option, lot, capital + portfolio.net, daily_loss - portfolio.losses)
+            result = evaluate(i, side, spot, option, lot, capital + portfolio.net, daily_loss - portfolio.losses)
             result["window"] = window
             if "entry" in result:
                 if not morning_only:
                     used.add(window)
                 day.trades.append(result)
                 portfolio.trades.append(result)
-                if "exit" in result:
-                    loss_streak = loss_streak + 1 if result["net_inr"] < 0 else 0
                 halt = ""
-                if guarded and loss_streak >= LOSS_STREAK_LIMIT:
-                    halt = "Paused for today after two consecutive losses"
-                elif portfolio.losses >= daily_loss:
+                if portfolio.losses >= daily_loss:
                     halt = "Daily loss limit reached"
                 elif len(portfolio.trades) == MAX_SETUPS:
                     halt = "Daily setup limit reached"

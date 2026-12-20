@@ -147,10 +147,7 @@ class OpeningRange(unittest.TestCase):
             index = self.spot if n % 2 == 0 else other
             index[self.times[i]] = (100, 102, 99, 102)
             self.option[self.times[i+1]] = (100, 101, 90, 100)
-        guarded = simulate_indices(instruments, 5, 0)
-        self.assertEqual([len(day.trades) for day in guarded.values()], [1, 1])
-        self.assertTrue(all("consecutive losses" in day.status for day in guarded.values()))
-        days = simulate_indices(instruments, 5, 0, guarded=False)
+        days = simulate_indices(instruments, 5, 0)
         self.assertEqual([len(day.trades) for day in days.values()], [3, 2])
         self.assertEqual(sum(day.losses for day in days.values()), 425)
         days = simulate_indices(instruments, 5, 0, daily_loss=1050)

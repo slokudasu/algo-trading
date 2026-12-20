@@ -57,8 +57,16 @@ class Market:
         self._token = token
         self._contracts = {}
         self._quotes = {}
+        self._bars = {}
+        self._cache_day = None
         # Load trusted certificates once for all market data requests.
         self._tls = ssl.create_default_context()
+
+    def begin_snapshot(self, day):
+        # Share spot/option bars within a refresh. Only past dates survive a refresh.
+        self._bars = {k: v for k, v in self._bars.items()
+                      if self._cache_day == day and k[1] < day and k[2] and v}
+        self._cache_day = day
 
     def _get(self, path):
         conn = HTTPSConnection("api.upstox.com", timeout=8, context=self._tls)
@@ -231,11 +239,20 @@ class Market:
                 for strike, _ in pairs]
 
     def candles(self, key, day, historical=False):
+        cache_key = (key, day, historical)
+        if self._cache_day is not None and cache_key in self._bars:
+            return self._bars[cache_key]
         instrument = quote(key, safe="")
 
         def fetch(path):
             bars = parse_candles(self._get(path)["candles"])
-            return {t: bar for t, bar in bars.items() if t.date() == day}
+            for stamp in list(bars):
+                if stamp.date() != day:
+                    del bars[stamp]
+                    bars.volume.pop(stamp, None)
+            if self._cache_day is not None:
+                self._bars[cache_key] = bars
+            return bars
 
         if historical:
             return fetch(f"/v3/historical-candle/{instrument}/minutes/1/{day}/{day}")
@@ -444,7 +461,7 @@ def render_windows(sessions, now, unavailable=False, idle=False):
     rejected = {t["window"]: t["status"].removeprefix("Skipped: ")
                 for day in sessions.values() for t in day.skipped}
     halted = next((day.status for day in sessions.values()
-                   if day.status.startswith(("Paused for today", "Daily loss limit"))), "")
+                   if day.status.startswith("Daily loss limit")), "")
     cells = []
     for n, (left, right) in enumerate(WINDOWS):
         begin, end = start + left * MINUTE, start + right * MINUTE
@@ -487,7 +504,7 @@ def render_windows(sessions, now, unavailable=False, idle=False):
     return "".join(cells)
 
 
-def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False):
+def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False):
 
     strikes, contract_info = {}, {}
     prices, expiries, chains, labels, inputs, errors = {}, {}, {}, {}, {}, {}
@@ -528,7 +545,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     sessions = {}
     if trading_day and not errors and not idle:
         try:
-            sessions = simulate_indices(inputs, fees, slip, as_of=now, confirmed=confirmed)
+            sessions = simulate_indices(inputs, fees, slip, as_of=now, confirmed=confirmed, filtered=filtered)
         except (ValueError, KeyError, TypeError, IndexError, OverflowError):
             errors["Session"] = "Missing or invalid candles or contract details."
     total = "Shared limits · Waiting for session"
@@ -540,7 +557,9 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
         losses = sum(day.losses for day in sessions.values())
         total = f"Combined · {count}/{MAX_SETUPS} entry signals · Closed ₹{net:+,.2f} · Losses ₹{losses:,.2f}"
 
-    if confirmed:
+    if filtered:
+        total = "Experimental trend + volume | " + total
+    elif confirmed:
         total = "Experimental option confirmation | " + total
     storage = "MySQL off"
     if journal is not None:
@@ -677,8 +696,10 @@ def serve(market, args, journal=None):
             if time.monotonic() >= self.server.refresh:
                 try:
                     started = time.monotonic()
-                    self.server.data = snapshot_data(market, datetime.now(IST), args.fees, args.slip, journal=journal,
-                                                     confirmed=args.confirmed)
+                    now = datetime.now(IST)
+                    market.begin_snapshot(now.date())
+                    self.server.data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
+                                                     confirmed=args.confirmed, filtered=not args.confirmed)
                 except (DataError, OSError, HTTPException, ValueError, KeyError, TypeError, IndexError, OverflowError):
                     self.send_error(503, "Dashboard unavailable")
                     return
@@ -689,7 +710,12 @@ def serve(market, args, journal=None):
             else:
                 body = render_page(self.server.data, args.fees, args.slip).encode()
                 content_type = "text/html"
+            compressed = "gzip" in [v.strip() for v in self.headers.get("Accept-Encoding", "").split(",")]
+            if compressed:
+                body = gzip.compress(body, compresslevel=1)
             self.send_response(200)
+            if compressed:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Type", content_type + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -716,7 +742,7 @@ def main():
     mode.add_argument("--history", type=date.fromisoformat, help="Read one past index session and exit")
     parser.add_argument("--index", choices=INDICES, default="NIFTY", help="Index for --history")
     mode.add_argument("--demo", action="store_true", help="Open a synthetic dashboard without a token")
-    parser.add_argument("--confirmed", action="store_true", help="Require a rising option close above the preceding five highs in the paper monitor")
+    parser.add_argument("--confirmed", action="store_true", help="Use the earlier option breakout filter alone instead of the full trend and volume filters")
     parser.add_argument("--port", type=int, default=0, help="Local dashboard port (default: automatic)")
     parser.add_argument("--no-browser", action="store_true", help="Serve without opening a new tab")
     parser.add_argument("--mysql", action="store_true", help="Save breakdowns to an existing local MySQL database")

@@ -28,7 +28,7 @@ The default paper strategy applies three additional experimental safeguards.
 
 * Skip trades whose planned loss at the initial stop, including costs, exceeds 2.5% of the smaller of starting and current capital. This starts at ₹250 on ₹10,000. A gap or worse fill can exceed this amount.
 * When a completed candle closes above entry by at least the initial stop distance, raise the next minute's stop to the higher of estimated cost recovery and the close minus that distance. Only move it higher and keep it below the close. The calculator previews initial levels. The chart shows subsequent changes.
-* Stop entering after two consecutive net losses across both indices for the day. A non-losing trade resets this counter.
+* Continue scanning after consecutive losses while capital and daily loss limits permit.
 
 Both calls and puts must close the breakout minute at or above the mean of their preceding five closes. If the initial target is still untouched, it may be raised once by half the initial stop distance. This requires a rising candle in the first eight held minutes closing in its top quarter, at least 80% of the way to the target, with the new stop covering estimated costs. The change is effective next minute. A reversal can give back gains. None of these filters guarantees fewer stop hits or higher profits.
 
@@ -49,7 +49,7 @@ Append columns `sensex_spot,sensex_ce,sensex_pe,sensex_lot` for a combined repla
 
 ## Signal dashboard
 
-Run `python dashboard.py --open` for synthetic scenarios. Select **Daily pause** for an example where the pause skips a later winner. The generated signals.html works offline.
+Run `python dashboard.py --open` for synthetic scenarios. Select **Five windows** to see a fifth entry after two losses. The generated signals.html works offline.
 
 To generate replay.html from a saved session, replace the example contract details and costs below with the actual inputs. The chart labels use your strike and expiry and cannot verify them from candles.
 
@@ -106,3 +106,13 @@ To check a past NIFTY index session, use a past trading date.
 The monitor polls the nearest listed expiry and shows seven strikes near spot when available. The highlighted row follows spot. The paper strategy uses the listed strike closest to the 09:15 index open. It uses the rules above with estimated round-trip fees of INR 40 and slippage of 0.05 premium points per fill by default. Change these to reflect actual costs with --fees and --slip.
 
 The monitor reconstructs the session each time. The upcoming minute's opening price is only displayed when the bar arrives. Stops and targets are evaluated on completed bars so exits are delayed. A start after the trading window can show an earlier simulated trade. Request time is not a guarantee of quote freshness. Do not use these paper fills as executable quotes. The monitor does not connect to Groww or track real trades. Historical mode summarizes one index day and does not fetch expired contracts.
+
+## Experimental paper monitor
+
+Run `python upstox_dashboard.py --mysql --port 53917` after stopping the previous monitor. Look for "Experimental trend + volume". The optional --confirmed switch selects the earlier premium breakout filter alone. Keep one mode per day because the journal replaces that day's paper breakdown.
+
+The new monitor checks the last one-minute change and two completed five-minute index closes in the breakout direction. Over ten minutes, directional progress must cover at least 35% of absolute close changes. The breakout candle must move in that direction and close in the outer quarter of its range.
+
+Both bought options need a rising close above the previous five highs and regular-session VWAP (volume-weighted typical price), volume above the previous five-minute average and a simple 14-change RSI between 55 and 80. Missing option minutes or volume since 09:15 block entry. These experimental thresholds retain the existing five-entry limit and exposure limits.
+
+Compare the Trend, volume and momentum row with Adaptive using python compare_exits.py sessions.csv. Include volume immediately after close in each option candle. For forward validation, run the monitor throughout new sessions and compare saved paper breakdowns with same-date replays after fees and slippage. Include zero-entry days. No trades means the win rate is unknown.
