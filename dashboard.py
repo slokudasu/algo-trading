@@ -5,13 +5,13 @@ import webbrowser
 from datetime import datetime, date
 from pathlib import Path
 
-from nifty import IST, MAX_SETUPS, MINUTE, read, simulate
+from nifty import IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, read, simulate
 
 
 def demo(direction, premium=24):
     start = datetime(2026, 1, 5, 9, 15, tzinfo=IST)
     spot, option = {}, {}
-    for i in range(356):
+    for i in range(SESSION_MINUTES):
         t = start + i * MINUTE
         s = 25000 + 9 * math.sin(i) if i < 20 else 25000 + direction * 20
         spot[t] = (s, s+1, s-1, s)

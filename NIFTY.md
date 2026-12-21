@@ -14,9 +14,11 @@ Example with illustrative costs and quantity only. Replace 10 with the contract 
     python nifty.py spot.json ce.json pe.json --lot 10 --fees 60 --slip 0.5
     python -m unittest
 
-The index high and low from 09:15 through 09:29 define the range. Scan one-minute bars starting from 09:30 through 14:59 IST. A qualifying close must clear the range by at least 10% of its width. Select CE above or PE below. This buffer is experimental. Buy one lot at the following minute open plus slippage if the checks pass.
+The index high and low from 09:15 through 09:29 define the range. Scan one-minute bars starting from 09:30 through 15:19 IST for entries through 15:20 IST. A qualifying close must clear the range by at least 10% of its width. Select CE above or PE below. This buffer is experimental. Buy one lot at the following minute open plus slippage if the checks pass.
 
-Five paper signal windows begin at 09:30, 10:30, 11:30, 12:30 and 13:30 IST. The last one ends at 15:00. The signal candle start determines the window, including a 10:29 candle with a 10:30 entry. Each window allows one qualifying trade across both indices. NEXT means scheduled, WATCH means scanning and SKIP means no qualifying entry or a pause. Unused slots expire. No overlapping trades. Ignore index moves through the exit bar and require a later close inside the range before the next breakout. A rejected breakout also needs a reset and does not count toward five. The scanner cannot know the five best trades in advance.
+Monitoring begins at 09:15. After five closed candles, the first window counts provisional breakouts against the developing range. These counts do not trigger entries. The full 15-minute opening range and trend checks still apply to trades.
+
+Five paper signal windows begin at 09:15, 10:30, 11:30, 12:30 and 13:30 IST. The last one ends at 15:20. If a 15:20 entry times out, the simulation uses the final 15:29 candle close at 15:30 IST. The signal candle start determines the window, including a 10:29 candle with a 10:30 entry. Each window allows one qualifying trade across both indices. NEXT means scheduled, WATCH means scanning and SKIP means no qualifying entry or a pause. Unused slots expire. No overlapping trades. Ignore index moves through the exit bar and require a later close inside the range before the next breakout. A rejected breakout also needs a reset and does not count toward five. The scanner cannot know the five best trades in advance.
 
 For the selected option, average the last five completed one-minute true ranges, including gaps from the previous close. This requires six candles ending with the breakout minute. Skip a flat market or an average above 4 points. Fix the initial distances at entry.
 
@@ -134,3 +136,22 @@ Leave the monitor running through 15:30 IST to archive both indices and quotes u
     python compare_exits.py paper_history --holdout 5
 
 Choose the holdout before tuning. Compare Retest v2 with Trend, volume and momentum using identical days, contracts, fees and slippage. Review coverage, trade counts, net INR, closed-trade drawdown and win rate. Days with partial quote coverage can undercount eligible entries. The comparison omits Retest v2 if required paired data is absent. Historical simulations and synthetic fixtures cannot establish future returns.
+
+## Live market flow
+
+The local dashboard subscribes to the Upstox V3 full feed for the two selected expiries. The checked-in upstox_flow.proto is the wire-compatible subset used for read-only depth and trade observations. Install requirements.txt before launching on a new machine.
+
+- A sweep crosses the preceding 15 completed index candles' high or low and closes back inside the range with a reversal body. A candle that sweeps both sides is ignored. The latest sweep within five completed bars is used for confirmation. A sweep alone does not create a trade.
+- Book imbalance uses the difference between total quoted bid and ask quantities across up to five levels divided by their sum. Top denotes a one-level snapshot fallback. OFI sums changes in best bid and ask price and size over 60 seconds, normalized by absolute best-quote changes.
+- Estimated signed volume classifies the last print relative to the preceding bid and ask, then uses the tick rule inside the spread. Only the smaller of last-trade size and the increase in cumulative volume can be classified. Classified shows the fraction of observed volume assigned a side in 60 seconds. The rest stays unclassified. Estimated CVD sums observed signed volume from monitoring start, with same-day checkpoints. Disconnects, shutdowns and late starts leave gaps. This is not exchange-reported aggressor volume.
+- OI change is current chain OI minus previous OI. Increasing OI adds a ranking point only alongside positive estimated delta and OFI. Missing metrics contribute no points. Delta and CVD require at least 10% classified volume to affect ranking or veto a signal.
+- An opposing sweep, or combined book imbalance at or below -20%, OFI at or below -10%, estimated delta at or below -20% of classified volume and negative estimated CVD, blocks an entry. Otherwise flow points break ties among equal strategy scores. These experimental thresholds have no measured profitability guarantee.
+- Minute snapshots are in paper_history/YYYY-MM-DD/chain. Signal-level measurements are in trades_json and signal_details.sql. Standard candle-only comparisons lack live order-book history and cannot measure the new flow rules.
+
+### Offline scalp research
+
+Run `python compare_exits.py paper_history --scalps` to compare the opening-range retest baseline with EMA 9/21 crosses, option VWAP pullbacks, index sweep reversals and volume-backed bursts. Each setup and their combined portfolio run separately with 1, 2 and 3 minute timeouts. Add `--holdout N` to reserve the last N days once more sessions are archived.
+
+The replay uses the archived opening-strike CE/PE pair for each index, with no all-strike or depth reconstruction. Missing quotes cannot authorize an entry. It uses completed candles, prior-close, spread, trend, volume, RSI and sideways checks. The simulation enters on the next minute using the higher of its open and the observed ask plus slippage. Stops and targets take priority over timeouts. Losing scalp timeouts count toward cooldowns and the three-loss halt. Each run shares five slots across indices and includes modeled fees and slippage. Planned INR 500 risk is not a guaranteed cap on gap losses.
+
+These experiments have no live alert, order or MySQL write path. A zero-trade run supplies no win-rate estimate. Compare outcomes and drawdowns on separate later sessions before considering activation.

@@ -115,3 +115,35 @@ class RetestTests(unittest.TestCase):
             self.assertEqual(fresh[1].quotes[self.start], [25, 25.1])
             self.assertEqual(fresh[2].quotes[self.start], [0, 0])
             self.assertEqual(fresh[1].quotes[self.start+MINUTE], [0, 0])
+
+    def test_rupee_target_and_stop_for_current_lots(self):
+        from nifty import rupee_levels
+        for lot in (20, 65):
+            stop, target = rupee_levels(26.05, lot, 40, .05)
+            for outcome in ("target", "stop"):
+                spot, ce, pe, _ = self.inputs["NIFTY"]
+                self.inputs["NIFTY"] = spot, ce, pe, lot
+                ce.volume[self.start + 16*MINUTE] = 500
+                ce[self.start + 17*MINUTE] = ((26, target, 26, target) if outcome == "target"
+                                               else (26, 26, stop, stop))
+                days = simulate_indices(self.inputs, 40, .05, enhanced=True, rupee_exits=True,
+                                        as_of=self.start+18*MINUTE)
+                trade = days["NIFTY"].trades[0]
+                self.assertEqual(trade["reason"], outcome)
+                self.assertLessEqual(trade["planned_loss"], 500)
+                self.assertGreater(trade["planned_loss"], 500-lot*.05)
+                self.assertGreaterEqual(trade["planned_gain"], 700)
+                self.assertLess(trade["planned_gain"], 700+lot*.05)
+                self.assertEqual(trade["net_inr"], trade["planned_gain"] if outcome=="target" else -trade["planned_loss"])
+
+    def test_rupee_target_does_not_extend_when_stop_trails(self):
+        spot, ce, pe, _ = self.inputs["NIFTY"]
+        self.inputs["NIFTY"] = spot, ce, pe, 65
+        ce.volume[self.start + 16*MINUTE] = 500
+        ce[self.start + 17*MINUTE] = (26, 34, 26, 34)
+        d = simulate_indices(self.inputs, 40, .05, enhanced=True, rupee_exits=True,
+                             as_of=self.start+18*MINUTE)["NIFTY"]
+        trade = d.trades[0]
+        self.assertGreater(trade["active_stop"], trade["stop"])
+        self.assertEqual(trade["target"], trade["initial_target"])
+        self.assertFalse(trade["target_changes"])

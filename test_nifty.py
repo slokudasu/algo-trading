@@ -12,6 +12,18 @@ class OpeningRange(unittest.TestCase):
     def replay(self, **kwargs):
         return simulate(self.spot, self.option, self.option, 10, 5, 0, **kwargs).latest
 
+    def test_first_window_monitors_completed_opening_candles(self):
+        self.spot[self.times[5]] = (100, 103, 99, 102)
+        def at(i):
+            return simulate(self.spot, self.option, self.option, 10, 5, 0,
+                            enhanced=True, as_of=self.times[i])
+        self.assertEqual(at(5).breakouts, [])
+        for minute in (6, 14, 15):
+            day = at(minute)
+            self.assertEqual(day.breakouts, [(0, "CE")])
+            self.assertFalse(day.trades)
+            self.assertFalse(day.watch)
+
     def test_inside(self):
         self.assertIsNone(self.replay())
 
@@ -154,6 +166,31 @@ class OpeningRange(unittest.TestCase):
         self.assertEqual(len(days["NIFTY"].trades), 1)
         self.assertEqual(len(days["SENSEX"].trades), 0)
         self.assertIn("daily loss", days["SENSEX"].latest["status"])
+
+    def test_1520_entry_and_session_close(self):
+        from upstox_dashboard import render_windows
+        start = self.times[0]
+        end = start + 375*MINUTE
+        for k in range(356,375):
+            self.spot[start+k*MINUTE] = (100,101,99,100)
+            self.option[start+k*MINUTE] = (100,102,98,100)
+        self.spot[start+365*MINUTE] = (100,102,99,102)
+        self.assertIsNone(self.replay())
+        self.spot[start+364*MINUTE] = (100,102,99,102)
+        self.option[end-MINUTE] = (100,102,98,101)
+        live = simulate(self.spot, self.option, self.option, 10, 5, 0, as_of=start+364*MINUTE)
+        self.assertFalse(live.trades)
+        window = render_windows({"NIFTY":live}, start+364*MINUTE)
+        self.assertIn("15:20",window)
+        self.assertIn("<b>WATCH</b>",window)
+        entry = self.replay(as_of=start+365*MINUTE)
+        self.assertEqual(entry["entry_bar"].strftime("%H:%M"), "15:20")
+        self.assertNotIn("exit", self.replay(as_of=end-MINUTE))
+        closed = self.replay(as_of=end)
+        self.assertEqual((closed["reason"], closed["exit_bar"], closed["exit"]), ("timeout", end, 101))
+        self.assertEqual(self.replay(),closed)
+        self.option[end-MINUTE] = (100,125,98,101)
+        self.assertEqual(self.replay(as_of=end)["reason"],"target")
 
     def test_last_window_and_cutoff(self):
         self.spot[self.times[345]] = (100, 102, 99, 102)

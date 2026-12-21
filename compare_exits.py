@@ -7,13 +7,20 @@ from pathlib import Path
 from nifty import MAX_SETUPS, Session, read, simulate_indices
 
 
-def compare(manifest, *, daily=False):
+def compare(manifest, *, daily=False, scalps=False):
     modes = {"Fixed 10/12": {"fixed": True}, "Previous adaptive": {"guarded": False},
              "Risk controls only": {"momentum": False}, "Morning only": {"morning_only": True}, "Adaptive": {}}
     if daily:
         modes["Trend, volume and momentum"] = {"filtered": True}
         modes["Retest v2"] = {"enhanced": True}
+        modes["Retest INR 500 SL / 700 TR"] = {"enhanced": True, "rupee_exits": True}
         modes["Confirmed option breakout"] = {"confirmed": True}
+    if scalps:
+        from scalping import SETUPS
+        modes = {"Retest baseline": dict(enhanced=True, rupee_exits=True)}
+        for setup in (*SETUPS, "all"):
+            for minutes in (1, 2, 3):
+                modes[f"{setup} {minutes}m"] = dict(scalp=setup, hold_minutes=minutes)
     results = {name: [] for name in modes}
     days = set()
     files = sorted(manifest.glob("*/sessions.csv")) if manifest.is_dir() else [manifest]
@@ -37,13 +44,17 @@ def compare(manifest, *, daily=False):
             if days and day < max(days):
                 raise ValueError("Use chronological session order for drawdown")
             days.add(day)
-            if "Retest v2" in modes and (len(instruments) != 2 or any(
+            if (scalps or "Retest v2" in modes) and (len(instruments) != 2 or any(
                     not getattr(spot, "previous_close", None) or not all(any(0 < bid <= ask for bid, ask in series.quotes.values())
                             for series in (ce, pe))
                     for spot, ce, pe, _ in instruments.values())):
+                if scalps:
+                    raise ValueError(f"{day}: scalp replay requires paired quotes and prior closes")
                 print(f"{day}: incomplete paired quote or prior close data; Retest v2 unavailable")
                 modes.pop("Retest v2", None)
                 results.pop("Retest v2", None)
+                modes.pop("Retest INR 500 SL / 700 TR", None)
+                results.pop("Retest INR 500 SL / 700 TR", None)
             for name, settings in modes.items():
                 indices = simulate_indices(instruments, float(row["fees"]), float(row["slip"]), **settings)
                 trades = [trade for index in indices.values() for trade in index.trades]
@@ -101,9 +112,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--holdout", type=int, default=0, help="Reserve the last N sessions for a separate report")
+    parser.add_argument("--scalps", action="store_true", help="Compare four scalp setups and combined signals over 1-3 minutes")
     args = parser.parse_args()
     try:
-        count, results = compare(args.manifest, daily=True)
+        count, results = compare(args.manifest, daily=True, scalps=args.scalps)
         if not 0 <= args.holdout < count:
             parser.error("Holdout must leave at least one earlier session")
         split = count - args.holdout

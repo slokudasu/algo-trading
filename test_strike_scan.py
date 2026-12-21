@@ -1,0 +1,85 @@
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import test_strategy
+from mysql_journal import breakdown_rows
+from nifty import MINUTE, simulate_indices
+from strike_scan import StrikeScan, eligible_quotes
+from upstox_dashboard import chain_table, signal_grid
+
+
+def row(strike, bid=25.95, ask=26, ltp=26):
+    quote = dict(market_data=dict(ltp=ltp, bid_price=bid, ask_price=ask))
+    return dict(strike_price=strike, call_options=quote, put_options=quote)
+
+
+def contract(strike, side="CE"):
+    return dict(strike_price=strike, instrument_type=side, instrument_key=f"{strike}-{side}", lot_size=65)
+
+
+class ChainTests(unittest.TestCase):
+    def test_full_chain_screen(self):
+        rows = [row(k) for k in range(101)]
+        contracts = [contract(k, side) for k in range(101) for side in ("CE","PE")]
+        rows[5] = row(5, 20, 26)
+        rows[6] = row(6, 90, 90.05)
+        rows[7] = row(7, 0, 0)
+        picks = eligible_quotes(rows, contracts, 40, .05, 2000)
+        self.assertEqual([len(picks[side]) for side in ("CE", "PE")], [98, 98])
+        self.assertEqual(chain_table(rows, 50).count("<tr"), 101)
+
+    def test_historical_quote_and_exit_stay_with_selected_contract(self):
+        case = test_strategy.RetestTests()
+        case.setUp()
+        stamp = case.start + 16*MINUTE
+        base = case.inputs["NIFTY"][1]
+        bars = {f"{k}-CE":copy.deepcopy(base) for k in (100, 150)}
+        for option in bars.values():
+            option.volume[stamp] = 500
+        bars["150-CE"][stamp+MINUTE] = (26, 45, 25, 40)
+        market = SimpleNamespace(scan_history={}, candles=lambda key,day: bars[key])
+        def replay(i):
+            return simulate_indices(case.inputs, 40, .05, enhanced=True, rupee_exits=True,
+                                    scan=scan, as_of=stamp+i*MINUTE)
+        with tempfile.TemporaryDirectory() as folder:
+            scan = StrikeScan(Path(folder), market, stamp.date())
+            def record(t, rows):
+                scan.record("NIFTY",stamp.date(),100,case.inputs["NIFTY"],rows,
+                            [contract(100),contract(150)],t,40,.05)
+            record(stamp,[row(100,25.8),row(150)])
+            first = replay(1)["NIFTY"].trades[0]
+            self.assertEqual(first["strike"],150)
+            self.assertNotIn("exit",first)
+            record(stamp+MINUTE,[row(100)])
+            days = replay(2)
+            closed = days["NIFTY"].trades[0]
+            self.assertEqual(closed["strike"],150)
+            self.assertEqual(closed["reason"],"target")
+            self.assertIn("NIFTY CE</td><td>150</td>", signal_grid(days))
+            contracts = {key:(stamp.date(),100,65) for key in days}
+            saved = breakdown_rows("paper",stamp,days,contracts)[0]
+            self.assertEqual(saved[5],150)
+            self.assertEqual(json.loads(saved[-2])[0]["strike"],150)
+            for k in range(2,6):
+                record(stamp+k*MINUTE,[row(100,ltp=27 if k==5 else 26)])
+            self.assertEqual(scan.breaks["NIFTY"],{(100,"CE"),(100,"PE")})
+
+    def test_watch_uses_signal_minute_strike(self):
+        from signal_alerts import live_alerts
+        case = test_strategy.RetestTests()
+        case.setUp()
+        stamp = case.start + 15*MINUTE
+        with tempfile.TemporaryDirectory() as folder:
+            scan = StrikeScan(Path(folder), None, stamp.date())
+            for t, strike in [(stamp,100),(stamp+MINUTE,150)]:
+                scan.record("NIFTY",stamp.date(),100,case.inputs["NIFTY"],[row(strike)],
+                            [contract(strike)],t,40,.05)
+            days = simulate_indices(case.inputs,40,.05,enhanced=True,rupee_exits=True,
+                                    scan=scan,as_of=stamp+MINUTE)
+            self.assertIn("NIFTY 100 CE (candidate)", live_alerts(days,stamp+MINUTE)[0]["text"])
+            self.assertFalse(days["NIFTY"].trades)
+            self.assertIsNone(scan.watch_strike("NIFTY",stamp+MINUTE,"PE",2000,40,.05))

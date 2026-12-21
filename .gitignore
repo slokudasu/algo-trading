@@ -5,3 +5,4 @@ saved_breakdown_*.html
 upstox.token.local
 mysql.password.local
 paper_history/
+upstox.quotes.token.local

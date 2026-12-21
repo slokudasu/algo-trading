@@ -42,9 +42,9 @@ class UpstoxTest(unittest.TestCase):
         for item in ['25,020.00', '28.50', 'Simulated BUY CE', 'Simulated SELL CE', 'Paper trade closed']:
             self.assertIn(item, page)
         self.assertNotIn('dummy', page)
-        self.assertIn('SL ₹20.05', page)
-        self.assertIn('Target ₹37.05', page)
-        self.assertIn('data-stop="4" data-target="13"', page)
+        self.assertIn('SL ₹14.90', page)
+        self.assertIn('Target ₹38.90', page)
+        self.assertIn('data-stop="9.15" data-target="14.85"', page)
         self.assertIn('expiry_date=2026-01-06', get.call_args_list[1].args[0])
         self.assertIn('historical-candle/NSE_FO%7C1/minutes/1/2026-01-05/2026-01-05',
                       get.call_args_list[3].args[0])
@@ -112,7 +112,12 @@ class UpstoxTest(unittest.TestCase):
         self.assertIn('Time exits <b>0</b>', html)
         self.assertIn('+4.00 pts', html)
         self.assertIn('-8.05 pts', html)
-        self.assertIn("unavailable", render_hits({}))
+
+    def test_hide_empty_breakdown_until_first_entry(self):
+        self.assertEqual(render_hits({}), "")
+        self.assertEqual(render_hits({"NIFTY": Session()}), "")
+        trade = dict(side="CE", entry=30, entry_bar=self.start)
+        self.assertIn("30.00", render_hits({"NIFTY": Session(trades=[trade])}))
 
     def test_repeated_candidates_one_entry(self):
         self.spot[self.start+36*MINUTE] = (25000,25001,24999,25000)
@@ -205,6 +210,9 @@ class UpstoxTest(unittest.TestCase):
         self.assertIn('viewBox="0 0 900 300"', svg)
         self.assertEqual(svg.count("<rect"), len(self.spot))  # one body per minute
         self.assertIn('aria-label="One-minute candles for the session"', svg)
+        self.assertEqual(svg.count('class="tick'), 9)
+        self.assertIn(f'>{min(self.spot):%H:%M}</text>', svg)
+        self.assertIn(f'>{max(self.spot):%H:%M}</text>', svg)
         self.assertEqual(index_chart({}), "")
 
     def test_intraday_candles_use_live_feed_during_session(self):

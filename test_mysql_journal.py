@@ -100,3 +100,28 @@ class BreakdownTests(unittest.TestCase):
         local_journal(read_only=True)
         journal.assert_called_with({"host": "127.0.0.1", "port": 3306,
                                     "database": "other", "user": "u", "password": "p"})
+
+class PaperEntryTests(unittest.TestCase):
+    def test_no_trade_no_connection(self):
+        from nifty import Session, datetime, IST
+        j = Journal.__new__(Journal)
+        j._run = Mock()
+        now = datetime(2026, 12, 21, 10, tzinfo=IST)
+        days = {name: Session() for name in ("NIFTY", "SENSEX")}
+        j.save("paper", now, days, {name: (now.date(), 100, 65) for name in days})
+        j._run.assert_not_called()
+
+    def test_same_side_has_separate_rows_and_sparse_reports(self):
+        from nifty import Session, datetime, IST, MINUTE
+        now = datetime(2026, 12, 21, 10, tzinfo=IST)
+        days = {name: Session() for name in ("NIFTY", "SENSEX")}
+        for n in (1,2):
+            days["NIFTY"].trades.append(dict(signal_no=n, entry_bar=now+n*MINUTE, side="PE",
+                strike=100*n,entry=10,stop_changes=[],target_changes=[]))
+        rows = breakdown_rows("paper", now, days, {name:(now.date(),100,65) for name in days})
+        self.assertEqual([(r[5],r[7]) for r in rows],[(100,1),(200,1)])
+        j = Journal.__new__(Journal)
+        j._run = Mock(return_value=[(r[2], r[5], r[-2]) for r in rows])
+        loaded, _ = j.load("paper", now.date())
+        self.assertEqual(loaded["NIFTY"].trades, days["NIFTY"].trades)
+        self.assertFalse(loaded["SENSEX"].trades)

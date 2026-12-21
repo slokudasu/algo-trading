@@ -7,15 +7,16 @@ VERSION = "retest-v2"
 MINUTE = timedelta(minutes=1)
 
 
-def loss_controls(streak, trade):
-    losing_stop = trade["reason"] in ("stop", "trailing") and trade["net_inr"] < 0
-    streak = streak + 1 if losing_stop else 0
-    return streak, (30 if streak >= 2 else 5 if losing_stop else 0)
+def loss_controls(streak, trade, *, count_timeouts=False):
+    loss = trade["net_inr"] < 0 and (count_timeouts or trade["reason"] in ("stop", "trailing"))
+    streak = streak + 1 if loss else 0
+    return streak, (30 if streak >= 2 else 5 if loss else 0)
 
 
-def assess(inputs, name, side, signal, boundary, lot, indicators):
+def assess(inputs, name, side, signal, boundary, lot, indicators, *, option=None):
     spot, ce, pe, _ = inputs[name]
-    option = ce if side == "CE" else pe
+    if option is None:
+        option = ce if side == "CE" else pe
     sign = 1 if side == "CE" else -1
     bars = [spot[signal - k*MINUTE] for k in range(15, -1, -1)]
     price = bars[-1][3]

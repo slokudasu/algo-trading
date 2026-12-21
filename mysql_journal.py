@@ -18,11 +18,24 @@ COLUMNS = ("feed", "trade_date", "index_name", "option_side", "expiry", "strike_
            "entry_count", "initial_sl_hits", "initial_sl_points", "trailing_sl_hits",
            "trailing_sl_points", "target_hits", "target_points", "time_exits", "time_points",
            "net_inr", "trades_json", "as_of_ist")
-# The auto-increment primary key is sl_no; the business columns stay unique so
-# repeated saves upsert the same day instead of inserting duplicates.
-EXPECTED_KEYS = [("PRIMARY", "sl_no"),
-                 ("uq_breakdown_day", "feed"), ("uq_breakdown_day", "trade_date"),
-                 ("uq_breakdown_day", "index_name"), ("uq_breakdown_day", "option_side")]
+# Signal zero preserves legacy daily summaries and the offline demo.
+LEGACY_KEYS = [("PRIMARY", "sl_no"),
+               ("uq_breakdown_day", "feed"), ("uq_breakdown_day", "trade_date"),
+               ("uq_breakdown_day", "index_name"), ("uq_breakdown_day", "option_side")]
+EXPECTED_KEYS = LEGACY_KEYS + [("uq_breakdown_day", "signal_no")]
+SIGNAL_FIELDS = [
+    "signal_no SMALLINT UNSIGNED NOT NULL DEFAULT 0",
+    *[f"{column} DECIMAL(16,4) GENERATED ALWAYS AS "
+      f"(JSON_UNQUOTE(JSON_EXTRACT(trades_json, '$[0].{field}'))) VIRTUAL"
+      for column, field in (("buy_price","entry"), ("initial_sl","stop"),
+                            ("active_sl","active_stop"), ("target_price","target"),
+                            ("exit_price","exit"))],
+    "trailing_sl DECIMAL(16,4) GENERATED ALWAYS AS (IF(active_sl>initial_sl,active_sl,NULL)) VIRTUAL",
+    "trade_status VARCHAR(16) GENERATED ALWAYS AS "
+    "(CASE WHEN entry_count=0 THEN NULL WHEN entry_count>1 THEN 'summary' "
+    "ELSE COALESCE(JSON_UNQUOTE(JSON_EXTRACT(trades_json, '$[0].reason')), 'open') END) VIRTUAL",
+]
+UNIQUE_KEY = "UNIQUE KEY uq_breakdown_day (feed, trade_date, index_name, option_side, signal_no)"
 SCHEMA = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
     sl_no INT UNSIGNED NOT NULL AUTO_INCREMENT,
     feed ENUM('demo','paper') NOT NULL,
@@ -45,7 +58,8 @@ SCHEMA = f"""CREATE TABLE IF NOT EXISTS {TABLE} (
     trades_json JSON NOT NULL,
     as_of_ist DATETIME(6) NOT NULL,
     PRIMARY KEY (sl_no),
-    UNIQUE KEY uq_breakdown_day (feed, trade_date, index_name, option_side)
+    {", ".join(SIGNAL_FIELDS)},
+    {UNIQUE_KEY}
 ) ENGINE=InnoDB"""
 # Assign the timestamp last so all comparisons use the previous snapshot time.
 UPSERT = (f"INSERT INTO {TABLE} ({','.join(COLUMNS)}) VALUES ("
@@ -66,17 +80,51 @@ def breakdown_rows(feed, now, sessions, contracts):
         expiry, strike, lot = contracts[index]
         for side in ("CE", "PE"):
             trades = [t for t in sessions[index].trades if t["side"] == side]
-            closed = [t for t in trades if "exit" in t]
-            totals = []
-            for reason in REASONS:
-                moves = [Decimal(str(t["exit"])) - Decimal(str(t["entry"]))
-                         for t in closed if t["reason"] == reason]
-                totals.extend((len(moves), sum(moves, Decimal(0))))
-            net = sum((Decimal(str(t["net_inr"])) for t in closed), Decimal(0))
-            details = json.dumps(trades, default=datetime.isoformat, allow_nan=False)
-            rows.append((feed, now.date(), index, side, expiry, strike, lot, len(trades),
-                         *totals, net, details, now.replace(tzinfo=None)))
+            groups = [[trade] for trade in trades] if feed == "paper" else [trades]
+            for trades in groups:
+                closed = [t for t in trades if "exit" in t]
+                totals = []
+                for reason in REASONS:
+                    moves = [Decimal(str(t["exit"])) - Decimal(str(t["entry"]))
+                             for t in closed if t["reason"] == reason]
+                    totals.extend((len(moves), sum(moves, Decimal(0))))
+                net = sum((Decimal(str(t["net_inr"])) for t in closed), Decimal(0))
+                details = json.dumps(trades, default=datetime.isoformat, allow_nan=False)
+                latest = trades[-1] if trades else {}
+                rows.append((feed, now.date(), index, side, expiry, latest.get("strike", strike),
+                             latest.get("lot_size", lot), len(trades),
+                             *totals, net, details, now.replace(tzinfo=None)))
     return rows
+
+
+def write_signals(cur, rows):
+    """Lock the day and only advance the same confirmed position."""
+    cur.execute(f"SELECT sl_no,signal_no,index_name,option_side,expiry,strike_price,lot_size,"
+                f"trades_json,as_of_ist FROM {TABLE} WHERE feed='paper' AND trade_date=%s "
+                "AND entry_count>0 FOR UPDATE", (rows[0][1],))
+    existing = {r[1]: r for r in cur.fetchall()}
+    ordered = sorted(rows, key=lambda r: json.loads(r[-2])[0]["signal_no"])
+    for number, row in enumerate(ordered, 1):
+        trade = json.loads(row[-2])[0]
+        if trade["signal_no"] != number:
+            raise JournalError("Missing or duplicate signal number.")
+        old = existing.get(number)
+        if old is None:
+            if 0 in existing:
+                raise JournalError("Legacy entries exist for this date. Refusing duplicate entries.")
+            cur.execute(f"INSERT INTO {TABLE} ({','.join(COLUMNS)},signal_no) VALUES ("
+                        + ",".join(["%s"]*(len(COLUMNS)+1)) + ")", (*row, number))
+            continue
+        prior = json.loads(old[-2])[0]
+        if (tuple(old[2:7]) != tuple(row[2:7]) or
+                any(trade[k] != prior[k] for k in ("entry_bar", "entry", "stop", "initial_target"))):
+            raise JournalError("Signal identity changed during replay. Original entry retained.")
+        if old[-1] > row[-1] or prior == trade or "exit" in prior:
+            continue
+        if trade["active_stop"] < prior["active_stop"]:
+            raise JournalError("Cannot loosen a saved trailing stop.")
+        cur.execute(f"UPDATE {TABLE} SET " + ",".join(f"{field}=%s" for field in COLUMNS[8:])
+                    + " WHERE sl_no=%s", (*row[8:], old[0]))
 
 
 class Journal:
@@ -132,7 +180,12 @@ class Journal:
             cur.execute("SELECT index_name, column_name FROM information_schema.statistics "
                         "WHERE table_schema=DATABASE() AND table_name=%s AND non_unique=0 "
                         "ORDER BY index_name, seq_in_index", (TABLE,))
-            if cur.fetchall() != EXPECTED_KEYS:
+            keys = cur.fetchall()
+            if keys == LEGACY_KEYS:
+                cur.execute(f"ALTER TABLE {TABLE} DROP INDEX uq_breakdown_day, "
+                            + ", ".join("ADD COLUMN " + field for field in SIGNAL_FIELDS)
+                            + ", ADD " + UNIQUE_KEY)
+            elif keys != EXPECTED_KEYS:
                 raise JournalError(f"Existing {TABLE} has incompatible keys. No rows changed.")
             cur.execute(f"SELECT {','.join(COLUMNS)} FROM {TABLE} LIMIT 0")
             cur.fetchall()
@@ -140,7 +193,11 @@ class Journal:
 
     def save(self, feed, now, sessions, contracts):
         rows = breakdown_rows(feed, now, sessions, contracts)
+        if not rows:
+            return
         def write(cur):
+            if feed == "paper":
+                return write_signals(cur, rows)
             for row in rows:
                 cur.execute(UPSERT, row)
         self._run(write)
@@ -148,16 +205,18 @@ class Journal:
     def load(self, feed, day):
         def read(cur):
             cur.execute(f"SELECT index_name, strike_price, trades_json FROM {TABLE} "
-                        "WHERE feed=%s AND trade_date=%s ORDER BY index_name,option_side", (feed, day))
+                        "WHERE feed=%s AND trade_date=%s AND entry_count>0 ORDER BY index_name,option_side", (feed, day))
             return cur.fetchall()
         sessions, strikes = {}, {}
         rows = self._run(read)
-        if rows and len(rows) != 4:
-            raise JournalError(f"Incomplete breakdown for {day}. Check all four index and side rows.")
+        if rows:
+            sessions = {name: Session() for name in ("NIFTY", "SENSEX")}
         for index, strike, details in rows:
             strikes[index] = strike
             session = sessions.setdefault(index, Session())
             for trade in json.loads(details):
+                if feed == "paper":
+                    trade.setdefault("strike", float(strike))
                 for field in ("entry_bar", "exit_bar"):
                     if field in trade:
                         trade[field] = datetime.fromisoformat(trade[field])
