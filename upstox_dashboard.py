@@ -1,5 +1,6 @@
 """Local NIFTY and SENSEX monitor. Only Upstox market-data GET requests are used."""
 import argparse
+import paper_history
 import base64
 import gzip
 import hashlib
@@ -429,9 +430,9 @@ def signal_grid(sessions):
         net = f'{trade["net_inr"]:+,.2f}' if "net_inr" in trade else "-"
         rows.append(f'<tr><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
                     f'<td>{name} {trade["side"]}</td><td>{trade["entry"]:.2f}</td>'
-                    f'<td>{outcome}</td><td>{sold}</td><td>{net}</td></tr>')
+                    f'<td>{trade.get("score", "-")}</td><td>{outcome}</td><td>{sold}</td><td>{net}</td></tr>')
     return ('<div class="signal-grid"><table><thead><tr><th>Sl No</th><th>Entry date &amp; time (IST)</th>'
-            '<th>Signal</th><th>Buy</th><th>Outcome</th><th>Exit IST</th><th>Net INR</th>'
+            '<th>Signal</th><th>Buy</th><th>Score / 100</th><th>Outcome</th><th>Exit IST</th><th>Net INR</th>'
             '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
 
 
@@ -488,8 +489,10 @@ def render_windows(sessions, now, unavailable=False, idle=False):
         begin, end = start + left * MINUTE, start + right * MINUTE
         if n in trades:
             name, trade = trades[n]
-            state = f'{name} {trade["side"]}'
-            note = f'{trade["entry_bar"]:%H:%M} · Buy ₹{trade["entry"]:.2f}'
+            state = f'#{trade["signal_no"]} {name} {trade["side"]}'
+            if "score" in trade:
+                state += f' | {trade["score"]}/100'
+            note = f'{trade["entry_bar"]:%d %b %Y %H:%M} IST · Buy ₹{trade["entry"]:.2f}'
             if "exit" in trade:
                 outcome = EXIT_LABELS[trade["reason"]]
                 note += f'<span class="outcome">{outcome} {points_label(trade["exit"] - trade["entry"])}</span>'
@@ -528,6 +531,8 @@ def render_windows(sessions, now, unavailable=False, idle=False):
 def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False):
 
     strikes, contract_info = {}, {}
+    warnings = []
+    folder = paper_history.ROOT / now.date().isoformat()
     prices, expiries, chains, labels, inputs, errors = {}, {}, {}, {}, {}, {}
     charts, chart_days = {}, {}
     trading_day = now.weekday() < 5 and (now.hour, now.minute) >= (9, 15)
@@ -537,6 +542,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
             expiry, contracts = market.contracts(now.date(), index)
             expiries[name] = expiry.strftime("%d %b %Y")
             rows = market.chain(expiry, index, now.date())
+            observed = datetime.now(IST)
             if not rows:
                 raise DataError("No option chain returned.")
             spot = float(rows[0]["underlying_spot_price"])
@@ -548,6 +554,14 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 try:
                     labels[name], inputs[name], strikes[name] = load_session(market, index, contracts, now)
                     contract_info[name] = (expiry, strikes[name], inputs[name][3])
+                    if filtered:
+                        bars = inputs[name][0]
+                        bars.previous_close = market._last_close(index, now.date()-timedelta(days=1))
+                        if not bars.previous_close:
+                            raise DataError("Previous session close unavailable.")
+                        if not paper_history.capture(folder, name, expiry, strikes[name],
+                                                     inputs[name], rows, observed):
+                            warnings.append(name + " bid/ask missing")
                 except NoSession:
                     idle = True  # Exchange closed today; quotes already come from the last session.
             # The chart shows this session when it loaded, otherwise the most recent one.
@@ -566,7 +580,8 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     sessions = {}
     if trading_day and not errors and not idle:
         try:
-            sessions = simulate_indices(inputs, fees, slip, as_of=now, confirmed=confirmed, filtered=filtered)
+            sessions = simulate_indices(inputs, fees, slip, as_of=now, confirmed=confirmed, filtered=filtered,
+                                        enhanced=filtered)
         except (ValueError, KeyError, TypeError, IndexError, OverflowError):
             errors["Session"] = "Missing or invalid candles or contract details."
     total = "Shared limits · Waiting for session"
@@ -579,7 +594,12 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
         total = f"Combined · {count}/{MAX_SETUPS} entry signals · Closed ₹{net:+,.2f} · Losses ₹{losses:,.2f}"
 
     if filtered:
-        total = "Experimental trend + volume | " + total
+        total = "Retest v2 | " + " | ".join(warnings + [total])
+        if sessions and (now.hour, now.minute) >= (15, 30) and not (folder / "sessions.csv").exists():
+            try:
+                paper_history.archive(folder, inputs, fees, slip)
+            except (OSError, ValueError):
+                total += " | Replay archive failed"
     elif confirmed:
         total = "Experimental option confirmation | " + total
     storage = "MySQL off"

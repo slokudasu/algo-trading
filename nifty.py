@@ -2,6 +2,8 @@
 import argparse
 import json
 import math
+from strategy import assess, loss_controls
+from statistics import median
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +14,7 @@ STOP_POINTS = 10
 TARGET_POINTS = 12
 MIN_NET_RATIO = 1.5
 BREAKOUT_BUFFER = 0.10
+MIN_FIVE_MINUTE_MOVE = 5.0  # Index points, exclusive
 RISK_FRACTION = 0.025
 SCAN_END = 345  # 15:00 IST, in minutes after 09:15
 MORNING_END = 65  # 10:20 IST
@@ -75,8 +78,11 @@ def exit_levels(buy_price, stop_points=STOP_POINTS, target_points=TARGET_POINTS)
 
 
 def read(path):
-    candles = json.loads(Path(path).read_text(encoding="utf-8-sig"))["data"]["candles"]
-    return parse_candles(candles)
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))["data"]
+    bars = parse_candles(data["candles"])
+    bars.previous_close = data.get("previous_close")
+    bars.quotes = {datetime.fromisoformat(t): q for t, q in data.get("quotes", {}).items()}
+    return bars
 
 
 class CandleSeries(dict):
@@ -84,6 +90,7 @@ class CandleSeries(dict):
     def __init__(self):
         super().__init__()
         self.volume = {}
+        self.quotes = {}
 
 
 def parse_candles(candles):
@@ -103,7 +110,30 @@ def parse_candles(candles):
     return bars
 
 
-def entry_filter(spot, option, start, i, side):
+def sideways_market(bars, direction, entry_time):
+    """Check eleven completed index candles, including the breakout candle."""
+    minute = entry_time.hour * 60 + entry_time.minute
+    # Require more consistent movement during the observed midday chop.
+    if 660 <= minute < 780:  # 11:00?13:00 IST
+        short, long, multiples, advances = .75, .60, 3.0, 4
+    elif 630 <= minute < 840:  # remaining 10:30?14:00 IST
+        short, long, multiples, advances = .65, .50, 2.5, 4
+    else:
+        short, long, multiples, advances = .50, .35, 2.0, 3
+
+    moves = [direction * (b[3] - a[3]) for a, b in zip(bars, bars[1:])]
+    recent = moves[-5:]
+    progress = math.fsum(recent)
+    # Compare to typical price movement, including gaps, before the breakout.
+    typical = median(max(b[1], a[3]) - min(b[2], a[3])
+                     for a, b in zip(bars, bars[1:-1]))
+    return (progress <= max(MIN_FIVE_MINUTE_MOVE, multiples * typical)
+            or sum(x > 0 for x in recent) < advances
+            or progress < short * math.fsum(map(abs, recent))
+            or math.fsum(moves) < long * math.fsum(map(abs, moves)))
+
+
+def entry_filter(spot, option, start, i, side, indicators=None):
     """Return a rejection reason using only completed regular-session minutes."""
     times = [start + k * MINUTE for k in range(i + 1)]
     volume = getattr(option, "volume", {})
@@ -117,14 +147,17 @@ def entry_filter(spot, option, start, i, side):
     if (direction * (prices[-1] - prices[-2]) <= 0 or
             direction * (spot[times[end]][3] - spot[times[end-5]][3]) <= 0):
         return "1m and 5m trends disagree"
-    travel = math.fsum(abs(b-a) for a, b in zip(prices, prices[1:]))
-    if not travel or direction * (prices[-1] - prices[0]) < 0.35 * travel:
+    index_bars = [spot[t] for t in times[-11:]]
+    if sideways_market(index_bars, direction, times[-1] + MINUTE):
         return "sideways index"
     opened, high, low, close = spot[times[-1]]
     if direction * (close-opened) <= 0 or direction * (close-(high+low)/2) < (high-low)/4:
         return "weak breakout candle"
     if abs(close - opened) < 0.5 * (high - low):
         return "small breakout body"
+    if any(direction * (close - bar[1 if direction == 1 else 2]) <= 0
+           for bar in index_bars[:-1]):
+        return "inside recent index range"
     bars = [option[t] for t in times]
     volumes = [volume[t] for t in times]
     if volumes[-1] <= 0 or volumes[-1] <= 1.25 * math.fsum(volumes[-6:-1]) / 5:
@@ -136,21 +169,26 @@ def entry_filter(spot, option, start, i, side):
     change = math.fsum(abs(x) for x in moves)
     if not change or not 55 <= 100 * math.fsum(max(x, 0) for x in moves) / change <= 80:
         return "option RSI outside 55-80"
+    if indicators is not None:
+        mean_volume = math.fsum(volumes[-6:-1]) / 5
+        indicators.update(relative_volume=volumes[-1]/mean_volume if mean_volume else 0,
+                          rsi=100 * math.fsum(max(x, 0) for x in moves) / change, vwap=vwap)
     return None
 
 
-def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False):
+def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False):
     return simulate_indices({"NIFTY": (spot, ce, pe, lot)}, fees, slip, capital,
                             daily_loss, as_of=as_of, fixed=fixed, guarded=guarded, momentum=momentum,
-                            morning_only=morning_only, confirmed=confirmed, filtered=filtered)["NIFTY"]
+                            morning_only=morning_only, confirmed=confirmed, filtered=filtered, enhanced=enhanced)["NIFTY"]
 
 
-def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False):
+def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False):
     """With as_of, use only closed bars for signals and allow an unfinished trade."""
     if not all(math.isfinite(x) and x > 0 for x in (capital, daily_loss)):
         raise ValueError("Capital and daily loss limit must be positive")
     if any(lot <= 0 for _, _, _, lot in instruments.values()) or not all(math.isfinite(x) and x >= 0 for x in (fees, slip)):
         raise ValueError("Use a positive lot and nonnegative costs")
+    filtered = filtered or enhanced
     guarded = guarded and not fixed
     momentum = guarded and momentum
     dates = {t.date() for spot, ce, pe, _ in instruments.values() for series in (spot, ce, pe) for t in series}
@@ -202,12 +240,8 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                         days[name].breakouts.append((window, side))
                         ready = False
 
-    def evaluate(i, side, spot, option, lot, cash, remaining):
+    def evaluate(i, side, option, lot, cash, remaining, metadata):
         entry_time = start + (i + 1) * MINUTE
-        if filtered:
-            reason = entry_filter(spot, option, start, i, side)
-            if reason:
-                return dict(status="Skipped: " + reason, side=side, net_inr=0, ending_inr=cash)
         if confirmed or filtered:
             # Use only completed bars, before looking up the entry price.
             opened, _, _, closed = bar(option, i)
@@ -218,6 +252,8 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
         if as_of is not None and entry_time not in option and as_of < entry_time + MINUTE:
             return dict(status="Breakout detected. Waiting for option opening price", side=side)
         entry = bar(option, i + 1)[0] + slip
+        if enhanced:
+            entry = max(entry, metadata["ask"] + slip)
         # Reserve the entire premium plus fees, even if the stop gaps.
         exposure = entry * lot + fees
         if exposure > min(cash, remaining):
@@ -257,11 +293,26 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                      stop_points=risk, target_points=reward, atr=atr, net_ratio=ratio,
                      planned_loss=planned_loss, active_stop=active_stop, stop_changes=changes,
                      initial_target=target, target_changes=[], exposure_inr=exposure)
+        if enhanced:
+            trade.update(metadata, max_unrealized_profit_inr=0, max_unrealized_loss_inr=0)
         for j in range(i + 1, i + 11):
             if as_of is not None and as_of < start + (j + 1) * MINUTE:
                 # Intrabar highs and lows are provisional.
                 return dict(trade, status="Open simulation")
             o, h, floor, close = bar(option, j)
+            if enhanced:
+                # Do not include prices after an exit. On a touch bar only the
+                # open and the modeled trigger are known to precede the exit.
+                upper = lower = o
+                if active_stop < o < target:
+                    if floor <= active_stop:
+                        lower = active_stop
+                    elif h >= target:
+                        upper = target
+                    else:
+                        upper, lower = h, floor
+                trade["max_unrealized_profit_inr"] = max(trade["max_unrealized_profit_inr"], round((upper-entry)*lot, 2))
+                trade["max_unrealized_loss_inr"] = max(trade["max_unrealized_loss_inr"], round((entry-lower)*lot, 2))
             if o >= target:
                 price, reason = target, "target"
             elif floor <= active_stop:
@@ -275,7 +326,11 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                 # A close can only tighten the stop for the next minute.
                 if guarded and j < i + 10 and close >= entry + risk:
                     cost_recovery = entry + slip + fees / lot
-                    candidate = math.ceil(round(max(cost_recovery, close - risk) * 100, 8)) / 100
+                    distance = risk
+                    if enhanced:
+                        recent = [bar(option, k) for k in range(j-2, j+1)]
+                        distance = min(risk, max(risk/2, 1.5*median(b[1]-b[2] for b in recent)))
+                    candidate = math.ceil(round(max(cost_recovery, close - distance) * 100, 8)) / 100
                     if active_stop < candidate < close:
                         active_stop = candidate
                         trade["active_stop"] = active_stop
@@ -300,6 +355,8 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                     reason=reason, net_inr=net, ending_inr=cash + net)
 
     armed = dict.fromkeys(instruments, True)
+    pending = {}
+    streak = resume = 0
     portfolio = Session()
     used = set()
     i = 15
@@ -308,28 +365,77 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
         if as_of is not None and as_of < start + (i + 1) * MINUTE:
             for name, day in days.items():
                 high, low, buffer = ranges[name]
-                if window in used:
+                if i < resume:
+                    day.status = f"Cooldown until {start + resume*MINUTE:%H:%M} IST"
+                elif name in pending:
+                    day.status = "Waiting for a confirmed retest"
+                elif window in used:
                     day.status = "Window filled. Waiting for the next scheduled opportunity."
                 else:
                     day.status = (f"Waiting for a close above {high+buffer:,.2f} or below {low-buffer:,.2f}"
                                   if armed[name] else "Waiting for a close back inside the opening range")
             break
-        # Iterate in configured priority order for simultaneous signals.
+        # Rank simultaneous candidates using completed bars only.
+        candidates = []
         for name, (spot, ce, pe, lot) in instruments.items():
             day = days[name]
             high, low, buffer = ranges[name]
             close = bar(spot, i)[3]
+            if i < resume:
+                day.status = "Cooldown after losing stop"
+                continue
             if low <= close <= high:
+                pending.pop(name, None)
                 armed[name] = True
                 continue
             side = breakout_side(close, high, low, buffer)
+            first = i
+            if name in pending:
+                first, expected, slot = pending[name]
+                if i-first > 5 or slot != window or (side and expected != side):
+                    pending.pop(name)
+                    continue
+                if not side:
+                    continue
+                _, top, bottom, _ = bar(spot, i)
+                level = high+buffer if side == "CE" else low-buffer
+                if (bottom > level if side == "CE" else top < level):
+                    continue
+                pending.pop(name)
+                armed[name] = True
+            elif enhanced and armed[name] and side and window not in used:
+                pending[name] = i, side, window
+                armed[name] = False
+                continue
             if not armed[name] or not side:
                 continue
             armed[name] = False
             if window in used:
                 continue
             option = ce if side == "CE" else pe
-            result = evaluate(i, side, spot, option, lot, capital + portfolio.net, daily_loss - portfolio.losses)
+            boundary = high+buffer if side == "CE" else low-buffer
+            metadata = {}
+            if filtered:
+                indicators = {}
+                reason = entry_filter(spot, option, start, i, side, indicators)
+                if enhanced and not reason:
+                    check = assess(instruments, name, side, start+i*MINUTE, boundary, lot, indicators)
+                    if isinstance(check, str):
+                        reason = check
+                        if reason.startswith("Waiting") and i-first < 5:
+                            pending[name] = first, side, window
+                    else:
+                        metadata = check
+                if reason:
+                    day.skipped.append(dict(status="Skipped: " + reason, window=window,
+                                            side=side, net_inr=0, ending_inr=capital+portfolio.net))
+                    continue
+            candidates.append((name, side, option, lot, metadata))
+        candidates.sort(key=lambda c: c[-1].get("score", 0), reverse=True)
+        for name, side, option, lot, metadata in candidates:
+            day = days[name]
+            result = evaluate(i, side, option, lot, capital + portfolio.net,
+                              daily_loss - portfolio.losses, metadata)
             result["window"] = window
             if "entry" in result:
                 if not morning_only:
@@ -337,9 +443,15 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                 result["signal_no"] = len(portfolio.trades) + 1
                 day.trades.append(result)
                 portfolio.trades.append(result)
+                if enhanced and "exit" in result:
+                    streak, pause = loss_controls(streak, result)
+                    resume = (result["exit_bar"] - start) // MINUTE + 1 + pause
+                    pending.clear()
                 halt = ""
                 if portfolio.losses >= daily_loss:
                     halt = "Daily loss limit reached"
+                elif streak >= 3:
+                    halt = "Daily loss limit reached after three losing stops"
                 elif len(portfolio.trades) == MAX_SETUPS:
                     halt = "Daily setup limit reached"
                 if halt:

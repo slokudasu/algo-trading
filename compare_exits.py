@@ -12,13 +12,18 @@ def compare(manifest, *, daily=False):
              "Risk controls only": {"momentum": False}, "Morning only": {"morning_only": True}, "Adaptive": {}}
     if daily:
         modes["Trend, volume and momentum"] = {"filtered": True}
+        modes["Retest v2"] = {"enhanced": True}
         modes["Confirmed option breakout"] = {"confirmed": True}
     results = {name: [] for name in modes}
     days = set()
-    with manifest.open(encoding="utf-8-sig", newline="") as source:
-        for row in csv.DictReader(source):
+    files = sorted(manifest.glob("*/sessions.csv")) if manifest.is_dir() else [manifest]
+    for path in files:
+        folder = path.parent
+        with path.open(encoding="utf-8-sig", newline="") as source:
+            rows = list(csv.DictReader(source))
+        for row in rows:
             def load_index(prefix):
-                bars = [read(manifest.parent / row[prefix+k]) for k in ("spot", "ce", "pe")]
+                bars = [read(folder / row[prefix+k]) for k in ("spot", "ce", "pe")]
                 return (*bars, int(row[prefix+"lot"]))
 
             instruments = {"NIFTY": load_index("")}
@@ -29,7 +34,16 @@ def compare(manifest, *, daily=False):
             day = min(instruments["NIFTY"][0]).date()
             if day in days:
                 raise ValueError(f"Duplicate session {day}")
+            if days and day < max(days):
+                raise ValueError("Use chronological session order for drawdown")
             days.add(day)
+            if "Retest v2" in modes and (len(instruments) != 2 or any(
+                    not getattr(spot, "previous_close", None) or not all(any(0 < bid <= ask for bid, ask in series.quotes.values())
+                            for series in (ce, pe))
+                    for spot, ce, pe, _ in instruments.values())):
+                print(f"{day}: incomplete paired quote or prior close data; Retest v2 unavailable")
+                modes.pop("Retest v2", None)
+                results.pop("Retest v2", None)
             for name, settings in modes.items():
                 indices = simulate_indices(instruments, float(row["fees"]), float(row["slip"]), **settings)
                 trades = [trade for index in indices.values() for trade in index.trades]
@@ -50,6 +64,11 @@ def report(count, results):
         pnl = [t["net_inr"] for t in trades]
         daily = [day.net for day in sessions]
         total = math.fsum(daily)
+        equity = peak = drawdown = 0
+        for amount in pnl:
+            equity += amount
+            peak = max(peak, equity)
+            drawdown = max(drawdown, peak-equity)
         n = len(pnl)
         wins = sum(p > 0 for p in pnl)
         losses = sum(p < 0 for p in pnl)
@@ -67,6 +86,7 @@ def report(count, results):
         full_days = sum(len(day.trades) == MAX_SETUPS for day in sessions)
         print(f"{name} | {n} trades | {wins} wins | {losses} losses | "
               f"{n-wins-losses} flat | observed win rate {rate} | net INR {total:,.2f}")
+        print(f"  Max closed-trade drawdown INR {drawdown:,.2f}")
         print(f"  Target first {targets}/{n} ({target_rate}) | All {MAX_SETUPS} targets on {perfect}/{count} days")
         print(f"  Mean per trade INR {average} | Initial stops {stops} | Raised stops {trails} | "
               f"Any stop hit {stop_rate}")
@@ -80,7 +100,16 @@ def report(count, results):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--holdout", type=int, default=0, help="Reserve the last N sessions for a separate report")
+    args = parser.parse_args()
     try:
-        report(*compare(parser.parse_args().manifest, daily=True))
+        count, results = compare(args.manifest, daily=True)
+        if not 0 <= args.holdout < count:
+            parser.error("Holdout must leave at least one earlier session")
+        split = count - args.holdout
+        report(split, {name: sessions[:split] for name, sessions in results.items()})
+        if args.holdout:
+            print("Reserved later sessions")
+            report(args.holdout, {name: sessions[split:] for name, sessions in results.items()})
     except (ValueError, TypeError, KeyError, OSError, csv.Error) as exc:
         parser.error(str(exc))

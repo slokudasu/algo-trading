@@ -61,6 +61,15 @@ class FilterTests(TestCase):
         self.spot[self.times[8]] = (60, 61, 59, 60)
         self.assertIn("sideways", self.reason())
 
+    def test_recent_chop_after_a_strong_trend(self):
+        for moves in ([0, 5, 0, 5, 0, 5], [0, 5, 0, 5, 0, 8], [0, 1, 2, 3, 4, 5]):
+            for side, sign in (("CE", 1), ("PE", -1)):
+                spot = dict(self.spot)
+                for i, delta in enumerate(moves, 10):
+                    close = 110 + sign * (30 + delta)
+                    spot[self.times[i]] = (close-sign, close+1, close-1, close)
+                self.assertIn("sideways", entry_filter(spot, self.option, self.start, 15, side))
+
     def test_cache_expires_current_bars_and_preserves_volume(self):
         m = Market("dummy")
         day = self.start.date()
@@ -166,3 +175,48 @@ class FilterTests(TestCase):
         self.assertIn("both touched, SL assumed", html)
         for trade in trades:
             self.assertIn(f'<td>{trade["signal_no"]}</td><td>{trade["entry_bar"]:%Y-%m-%d %H:%M}</td>', html)
+
+    def test_sideways_across_times_directions_and_scales(self):
+        from nifty import sideways_market
+        for sign in (1, -1):
+            for scale in (1, 5, 20):
+                def blocked(moves, clock, width=1):
+                    price = 40000
+                    bars = []
+                    for move in [0] + moves:
+                        price += sign * scale * move
+                        bars.append((price, price + scale * width, price - scale * width, price))
+                    return sideways_market(bars, sign, self.start.replace(hour=clock//100, minute=clock%100))
+                for clock in (930, 1029, 1030, 1059, 1100, 1200, 1259, 1300, 1359, 1400, 1459):
+                    self.assertTrue(blocked([0]*10, clock))
+                    self.assertTrue(blocked([-12, 13]*5, clock))
+                    self.assertTrue(blocked([0]*9 + [100], clock))
+                    self.assertTrue(blocked([4]*10, clock, width=12))
+                    self.assertTrue(blocked([25,-25,25,-25,-25]+[6]*5, clock))
+                    self.assertFalse(blocked([6]*10, clock))
+                    # Four advances and a pullback, 60% directional progress.
+                    self.assertEqual(blocked([10]*5+[10,10,-10,10,10], clock), 1030 <= clock < 1400)
+                    # A milder pullback passes except during the core midday period.
+                    self.assertEqual(blocked([10]*5+[10,10,-7,10,10], clock), 1100 <= clock < 1300)
+
+    def test_recent_wick_blocks_a_breakout_inside_the_range(self):
+        self.spot[self.times[12]] = (111, 121, 110, 112)
+        self.assertEqual(self.reason(), "inside recent index range")
+
+    def test_full_day_chop_and_five_dashboard_cards(self):
+        from nifty import simulate_indices
+        from upstox_dashboard import render_windows
+        inputs = self.full_session(["win"] * 6)
+        days = simulate_indices(inputs, 5, .05, filtered=True)
+        html = render_windows(days, self.start + 355*MINUTE)
+        for day in days.values():
+            for trade in day.trades:
+                self.assertIn(f'#{trade["signal_no"]} ', html)
+                self.assertIn(f'{trade["entry_bar"]:%d %b %Y %H:%M} IST', html)
+        self.assertEqual(html.count('class="filled"'), 5)
+        for spot, *_ in inputs.values():
+            for i in range(15, 356):
+                price = 106 if i % 2 else 120
+                spot[self.start + i*MINUTE] = (price-1, price+.1, price-1, price)
+        days = simulate_indices(inputs, 5, .05, filtered=True)
+        self.assertTrue(all(d.skipped and not d.trades for d in days.values()))

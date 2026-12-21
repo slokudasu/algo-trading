@@ -116,3 +116,21 @@ The new monitor checks the last one-minute change and two completed five-minute 
 Both bought options need a rising close above the previous five highs and regular-session VWAP (volume-weighted typical price), volume above the previous five-minute average and a simple 14-change RSI between 55 and 80. Missing option minutes or volume since 09:15 block entry. These experimental thresholds retain the existing five-entry limit and exposure limits.
 
 Compare the Trend, volume and momentum row with Adaptive using python compare_exits.py sessions.csv. Include volume immediately after close in each option candle. For forward validation, run the monitor throughout new sessions and compare saved paper breakdowns with same-date replays after fees and slippage. Include zero-entry days. No trades means the win rate is unknown.
+
+## Retest v2 paper dashboard
+
+Run the monitor with `python upstox_dashboard.py --mysql --port 8765`. The default dashboard uses the enhanced strategy. The offline demo and --confirmed preserve their earlier rules.
+
+The two indices share five slots, a daily loss budget and a loss streak. A buffered opening-range break must retest within five completed minutes in the same slot and close back beyond the boundary. The strategy checks rolling 1, 5 and 15 minute direction, the other index's five-minute direction, recent swing levels and prior close. A gap of at least 1% blocks entries before 10:00 IST. Relative volume and the existing sideways rules still apply.
+
+Entry requires a positive two-sided quote from the signal minute with spread at most 1% of bid and volume of at least five lots. The last observed quote for each minute is stored locally. Missing historical quotes prevent retrospective entries. The candle-only fallback cannot qualify. A score of 85/100 is required. Lower scores from 75 can qualify on a subsequent retest before expiry. The score is a rule total, not a probability. Simultaneous candidates are ranked by score.
+
+Losing stops pause both indices for five minutes, then thirty minutes after a second consecutive losing stop. A third ends the session. Other exits reset the streak. The trailing distance uses recent option ranges and is bounded by half to one initial risk distance. Entry uses the higher of the next open and observed ask plus slippage. Exit fills are candle simulations. If a candle touches both levels with no clear order, the stop is assumed. Gross unrealized excursions in trades_json use completed bars and conservative exit-bar bounds. Intrabar ordering and actual fills remain unknown.
+
+### Evaluation
+
+Leave the monitor running through 15:30 IST to archive both indices and quotes under paper_history/YYYY-MM-DD. These files are excluded from Git. Run the following after collecting more than five sessions.
+
+    python compare_exits.py paper_history --holdout 5
+
+Choose the holdout before tuning. Compare Retest v2 with Trend, volume and momentum using identical days, contracts, fees and slippage. Review coverage, trade counts, net INR, closed-trade drawdown and win rate. Days with partial quote coverage can undercount eligible entries. The comparison omits Retest v2 if required paired data is absent. Historical simulations and synthetic fixtures cannot establish future returns.
