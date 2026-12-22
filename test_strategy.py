@@ -52,6 +52,15 @@ class RetestTests(unittest.TestCase):
         self.assertEqual(loss_controls(1, first), (2, 30))
         self.assertEqual(loss_controls(2, dict(reason="trailing", net_inr=10)), (0, 0))
 
+    def test_entry_lock_and_retest(self):
+        from unittest.mock import patch
+        for minute in (0, 5, 6, 15, 16):
+            self.assertFalse(any(day.trades for day in self.run_day(minute).values()))
+        self.assertEqual(self.run_day(17)["NIFTY"].trades[0]["entry_bar"], self.start + 17*MINUTE)
+        # Exercise the independent time guard even when a valid setup already exists.
+        with patch("nifty.ENTRY_CUTOFF", (9, 32)):
+            self.assertFalse(self.run_day(18)["NIFTY"].trades)
+
     def test_preopen_samples_restart_and_cutoff(self):
         from paper_history import preopen_bars
         from datetime import timedelta

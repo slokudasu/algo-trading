@@ -409,7 +409,7 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <strong id="alert-message" role="status">@ALERTS</strong>
 </div>
 <ol class="windows" aria-label="Ten paper signal windows in IST">@WINDOWS</ol>
-<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link">Test data</a><a href="/" class="return-link">Back to live</a></div>
+<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link" title="Demo returns to live at 08:57 local time">Test data</a><a href="/" class="return-link" title="Automatically returns at 08:57 local time">Back to live</a></div>
 <time id="breakdown-time" @BREAKDOWN_HIDDEN>Breakdown snapshot @TIME</time>
 <div id="report-status" role="status" hidden></div>
 <div id="live-hits">@HITS</div>
@@ -431,10 +431,23 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 </div>
 <footer><details><summary>Risk limits · ₹10,000 capital · ₹@BUDGET daily budget</summary>
 <p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring after the window filled. The breakout candle start determines the window.</p>
-<p>Monitor from 09:00 IST. Build the opening range from 09:15 to 09:30. Entries only after confirmation through 15:20 IST. One lot at a time, up to ten setups across both indices. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. Retest pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
+<p>Monitor from 09:00 IST. Build the opening range from 09:15 to 09:30. Entries require confirmation after 09:20 IST and end at 15:20 IST. One lot at a time, up to ten setups across both indices. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. Retest pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
 Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
 Experimental paper trades · Win probability unknown · Checks for updates every 5 seconds. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
 <script>
+// Use the browser's local clock. Sleeping tabs recheck when they resume.
+if (location.protocol === 'http:' && location.pathname === '/demo') {
+    function returnToLive() {
+        const now = new Date();
+        if (now.getHours() * 60 + now.getMinutes() >= 8 * 60 + 57) {
+            location.replace('/');
+        }
+    }
+    returnToLive();
+    setInterval(returnToLive, 1000);
+    window.addEventListener('pageshow', returnToLive);
+    document.addEventListener('visibilitychange', returnToLive);
+}
 const totals = document.querySelector('.total');
 function showTotals(text) {
     totals.replaceChildren(...text.split(' | ').map(value => {

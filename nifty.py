@@ -22,6 +22,7 @@ SESSION_MINUTES = 375  # 09:15 to 15:30 IST
 SCAN_END = SESSION_MINUTES - 10  # last entry at 15:20 IST
 MORNING_END = 65  # 10:20 IST
 EARLY_RANGE_MINUTES = 5
+ENTRY_CUTOFF = (9, 20)  # No entry through the 09:20 IST minute.
 MAX_SETUPS = 10
 WINDOWS = tuple((i * SCAN_END // MAX_SETUPS, (i + 1) * SCAN_END // MAX_SETUPS)
                 for i in range(MAX_SETUPS))
@@ -312,6 +313,9 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
 
     def evaluate(i, side, option, lot, cash, remaining, metadata):
         entry_time = start + (i + 1) * MINUTE
+        if (entry_time.hour, entry_time.minute) <= ENTRY_CUTOFF:
+            return dict(status="Skipped: entries locked through 09:20 IST", side=side,
+                        net_inr=0, ending_inr=cash)
         if confirmed or filtered:
             # Use only completed bars, before looking up the entry price.
             opened, _, _, closed = bar(option, i)
