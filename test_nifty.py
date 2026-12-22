@@ -113,17 +113,17 @@ class OpeningRange(unittest.TestCase):
             self.assertEqual(result["net_inr"], 0)
         self.assertIn("capital", simulate(*args, 0, 0, capital=1999).latest["status"])
 
-    def test_five_setups_with_reset_and_no_lookahead(self):
-        for n, i in enumerate((15, 26, 75, 135, 195, 344)):
-            self.spot[self.times[i]] = (100, 102, 98, 102 if n in (0,3,5) else 98)
+    def test_ten_setups_with_reset_and_no_lookahead(self):
+        for n, i in enumerate((15, 26, 50, 86, 122, 158, 194, 230, 266, 302, 344)):
+            self.spot[self.times[i]] = (100, 102, 98, 102 if n == 0 or n > 1 and n % 2 == 1 else 98)
             self.option[self.times[i+1]] = (100, 120, 99, 100)
         args = self.spot, self.option, self.option, 10, 5, 0
         session = simulate(*args)
-        self.assertEqual([t["side"] for t in session.trades], ["CE","PE","CE","PE","CE"])
-        self.assertEqual(session.net, 5*175)
+        self.assertEqual([t["side"] for t in session.trades], ["CE","PE"] * 5)
+        self.assertEqual(session.net, 10*175)
         self.assertEqual(session.latest["ending_inr"], 10000 + session.net)
-        self.assertEqual([t["window"] for t in session.trades], list(range(5)))
-        partial = simulate(*args, as_of=self.times[76])
+        self.assertEqual([t["window"] for t in session.trades], list(range(10)))
+        partial = simulate(*args, as_of=self.times[51])
         self.assertEqual(len(partial.trades), 2)
         self.assertEqual(partial.net, 175)
         self.assertNotIn("exit", partial.latest)
@@ -202,8 +202,8 @@ class OpeningRange(unittest.TestCase):
     def test_same_window_shared_and_no_repeated_entry(self):
         other = self.spot.copy()
         self.spot[self.times[15]] = (100, 102, 99, 102)
-        other[self.times[45]] = (100, 102, 99, 102)
-        other[self.times[75]] = (100, 102, 99, 102)
+        other[self.times[30]] = (100, 102, 99, 102)
+        other[self.times[55]] = (100, 102, 99, 102)
         inputs = {"NIFTY": (self.spot, self.option, self.option, 10),
                   "SENSEX": (other, self.option, self.option, 10)}
         days = simulate_indices(inputs, 5, 0)

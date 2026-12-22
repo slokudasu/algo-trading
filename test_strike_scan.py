@@ -22,6 +22,18 @@ def contract(strike, side="CE"):
 
 
 class ChainTests(unittest.TestCase):
+    def test_index_move(self):
+        from unittest.mock import Mock
+        from upstox_dashboard import Market, INDEX, INDICES
+        market = Mock()
+        market._get.return_value = {
+            "NSE_INDEX:Nifty 50": dict(last_price=25562.55, net_change=-166),
+            "BSE_INDEX:SENSEX": dict(last_price=83277.82, net_change=-376.58)}
+        closes = Market.index_closes(market)
+        for key, price, expected in [(INDEX, 25562.55, "25,562.55  -166.00 (0.65%)"),
+                                     (INDICES["SENSEX"], 83277.82, "83,277.82  -376.58 (0.45%)")]:
+            self.assertIn(expected, chain_table([row(price)], price, previous_close=closes[key]))
+
     def test_full_chain_screen(self):
         rows = [row(k) for k in range(101)]
         contracts = [contract(k, side) for k in range(101) for side in ("CE","PE")]
@@ -30,7 +42,11 @@ class ChainTests(unittest.TestCase):
         rows[7] = row(7, 0, 0)
         picks = eligible_quotes(rows, contracts, 40, .05, 2000)
         self.assertEqual([len(picks[side]) for side in ("CE", "PE")], [98, 98])
-        self.assertEqual(chain_table(rows, 50).count("<tr"), 101)
+        html = chain_table(rows, 50.25, previous_close=50)
+        self.assertEqual(html.count('scope="row"'), 101)
+        before, after = html.split('class="spot-line"')
+        self.assertEqual(before.count('scope="row"'), 51)
+        self.assertIn("50.25  +0.25 (0.50%)", after)
 
     def test_historical_quote_and_exit_stay_with_selected_contract(self):
         case = test_strategy.RetestTests()

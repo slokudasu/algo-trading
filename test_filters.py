@@ -94,13 +94,13 @@ class FilterTests(TestCase):
         self.assertFalse(day.trades)
         self.assertIn("unconfirmed", day.skipped[0]["status"])
 
-    def full_session(self, outcomes):
+    def full_session(self, outcomes, interval=36):
         # Repeat a qualifying setup in alternating indices with controlled exit bars.
         indices = [{}, {}]
         rows = []
         for i in range(356):
             t = self.start + i * MINUTE
-            cycle, k = divmod(i, 60)
+            cycle, k = divmod(i, interval)
             for n, spot in enumerate(indices):
                 spot[t] = (106, 107, 105, 106)
                 if k < 15 or (k == 15 and n == cycle % 2):
@@ -108,7 +108,7 @@ class FilterTests(TestCase):
             bar = self.option[self.times[min(k, 15)]] if k <= 15 else (21, 22, 20, 21)
             if k == 16:
                 bar = {"win": (26, 50, 25, 45), "loss": (26, 27, 10, 15),
-                       "both": (26, 50, 10, 26)}[outcomes[cycle]]
+                       "both": (26, 50, 10, 26)}[outcomes[cycle % len(outcomes)]]
             rows.append([t.isoformat(), *bar, 20 if k == 15 else 10])
         option = parse_candles(rows)
         return {n: (s, option, option, 10) for n, s in zip(("NIFTY", "SENSEX"), indices)}
@@ -116,9 +116,9 @@ class FilterTests(TestCase):
     def test_filtered_shared_cap_after_consecutive_losses(self):
         from nifty import simulate_indices
         for outcomes, expected in [
-            (["win"] * 6, ["target"] * 5),
-            (["loss"] * 6, ["stop"] * 5),
-            (["both", "win", "loss", "loss", "win", "win"], ["stop", "target", "stop", "stop", "target"]),
+            (["win"] * 6, ["target"] * 10),
+            (["loss"] * 6, ["stop"] * 10),
+            (["both", "win", "loss", "loss", "win", "win"], ["stop", "target", "stop", "stop", "target", "target", "stop", "target", "stop", "stop"]),
         ]:
             with self.subTest(outcomes=outcomes):
                 inputs = self.full_session(outcomes)
@@ -170,7 +170,7 @@ class FilterTests(TestCase):
         from upstox_dashboard import signal_grid
         days = simulate_indices(self.full_session(["both"] + ["win"] * 5), 5, .05, filtered=True)
         trades = sorted((t for d in days.values() for t in d.trades), key=lambda t: t["entry_bar"])
-        self.assertEqual([t["signal_no"] for t in trades], list(range(1, 6)))
+        self.assertEqual([t["signal_no"] for t in trades], list(range(1, 11)))
         html = signal_grid(days)
         self.assertIn("both touched, SL assumed", html)
         for trade in trades:
@@ -203,7 +203,7 @@ class FilterTests(TestCase):
         self.spot[self.times[12]] = (111, 121, 110, 112)
         self.assertEqual(self.reason(), "inside recent index range")
 
-    def test_full_day_chop_and_five_dashboard_cards(self):
+    def test_full_day_chop_and_ten_dashboard_cards(self):
         from nifty import simulate_indices
         from upstox_dashboard import render_windows
         inputs = self.full_session(["win"] * 6)
@@ -213,7 +213,7 @@ class FilterTests(TestCase):
             for trade in day.trades:
                 self.assertIn(f'#{trade["signal_no"]} ', html)
                 self.assertIn(f'{trade["entry_bar"]:%d %b %Y %H:%M} IST', html)
-        self.assertEqual(html.count('class="filled"'), 5)
+        self.assertEqual(html.count('class="filled"'), 10)
         for spot, *_ in inputs.values():
             for i in range(15, 356):
                 price = 106 if i % 2 else 120

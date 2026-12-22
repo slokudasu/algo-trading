@@ -34,6 +34,30 @@ class UpstoxTest(unittest.TestCase):
                     [dict(sensex, underlying_spot_price=82012, call_options=None, put_options=None)]]
         self.bse_spot = {t: tuple(p+57000 for p in bar) for t,bar in self.spot.items()}
 
+    def test_preopen_monitoring_only(self):
+        from upstox_dashboard import snapshot_data
+        market = Mock()
+        market.contracts.return_value = (self.start.date(), self.contracts)
+        market.chain.return_value = self.chain
+        market.last_session.return_value = ({}, self.start.date())
+        with tempfile.TemporaryDirectory() as folder, patch("upstox_dashboard.paper_history.ROOT", Path(folder)), \
+                patch("upstox_dashboard.StrikeScan") as scanner, patch("upstox_dashboard.simulate_indices") as simulate_day:
+            scan = scanner.return_value
+            scan.record.return_value = {"CE": [], "PE": []}
+            scan.breaks = {"NIFTY": set(), "SENSEX": set()}
+            for offset in (-16, -15, -1):
+                scan.record.reset_mock()
+                data = snapshot_data(market, self.start + offset*MINUTE, 40, .05, filtered=True)
+                self.assertIn("09:00<span>–09:51", data["windows"])
+                self.assertIn("09:51<span>–10:28", data["windows"])
+                self.assertEqual(scan.record.call_count, 0 if offset == -16 else 2)
+                self.assertEqual(data["windows"].count("<b>WATCH</b>"), int(offset >= -15))
+                self.assertFalse(data["hits"] or data["alerts"])
+            simulate_day.assert_not_called()
+        for minute in (0, 1, 15):
+            self.assertFalse(simulate(self.spot, self.ce, self.pe, 50, 40, .05,
+                                      as_of=self.start + minute*MINUTE).trades)
+
     def test_snapshot(self):
         responses = [self.contracts, self.chain, records(self.spot), records(self.ce), records(self.pe)]
         responses += self.bse + [records(self.bse_spot), records(self.ce), records(self.pe)]
@@ -43,8 +67,8 @@ class UpstoxTest(unittest.TestCase):
             self.assertIn(item, page)
         self.assertNotIn('dummy', page)
         self.assertIn('SL ₹14.90', page)
-        self.assertIn('Target ₹38.90', page)
-        self.assertIn('data-stop="9.15" data-target="14.85"', page)
+        self.assertIn('Initial Target ₹38.90, last target ₹44.90', page)
+        self.assertIn('data-stop="9.15" data-target="20.85"', page)
         self.assertIn('expiry_date=2026-01-06', get.call_args_list[1].args[0])
         self.assertIn('historical-candle/NSE_FO%7C1/minutes/1/2026-01-05/2026-01-05',
                       get.call_args_list[3].args[0])
@@ -54,7 +78,7 @@ class UpstoxTest(unittest.TestCase):
                       get.call_args_list[9].args[0])
         self.assertIn('82,012.00', page)
         self.assertEqual(page.count('Simulated BUY'), 1)
-        self.assertIn('Combined · 1/5', page)
+        self.assertIn('Combined · 1/10', page)
         # Both panels chart the session they just loaded.
         self.assertEqual(page.count('Index · 1 min candles'), 2)
         self.assertEqual(page.count('Today\'s session · Mon 05 Jan 2026'), 2)
@@ -64,7 +88,7 @@ class UpstoxTest(unittest.TestCase):
         page = preview(40, .05)
         self.assertNotIn('<body data-live>', page)
         self.assertNotIn('http-equiv="refresh"', page)
-        self.assertEqual(page.count('<button '), 2)
+        self.assertEqual(page.count('<button type="button" aria-controls='), 2)
         nifty, sensex = page.split('<main id="SENSEX" hidden>')
         self.assertIn('Simulated BUY CE', nifty)
         self.assertIn('Simulated BUY PE', sensex)
@@ -72,11 +96,11 @@ class UpstoxTest(unittest.TestCase):
         self.assertIn('Trailing SL<b>₹34.00</b><span>Raised 09:44', nifty)
         self.assertIn('Initial SL<b>₹60.05</b>', sensex)
         self.assertIn('Trailing SL<b>—</b><span>Not raised', sensex)
-        self.assertIn('Combined · 2/5', page)
+        self.assertIn('Combined · 2/10', page)
         self.assertEqual(page.count('<li class="filled">'), 2)
-        self.assertEqual(page.count('<b>SKIP</b>'), 3)
+        self.assertEqual(page.count('<b>SKIP</b>'), 8)
         self.assertEqual(page.count('<strong>1 signal</strong>'), 2)
-        self.assertEqual(page.count('<strong>0 signals</strong>'), 3)
+        self.assertEqual(page.count('<strong>0 signals</strong>'), 8)
         self.assertEqual(page.count('<span>1 breakout</span>'), 2)
         self.assertIn("SENSEX · 0 CE / 1 PE", page)
         self.assertIn('SL hits <b>1</b> <span class="loss">-4.05 pts', page)
@@ -113,6 +137,27 @@ class UpstoxTest(unittest.TestCase):
         self.assertIn('+4.00 pts', html)
         self.assertIn('-8.05 pts', html)
 
+    def test_dashboard_demo_outcomes(self):
+        page = preview(40, .05, minutes=152, paper_plan=True)
+        self.assertNotIn("<body data-live>", page)
+        grid = page.split('<div class="signal-grid">')[1].split("</table>")[0]
+        numbers = [row.split("<td>")[1].split("</td>")[0] for row in grid.split('<tr class="trade-')[1:]]
+        self.assertEqual(numbers, ["3", "2", "1"])
+        for state, net in (("target", "+700.00"), ("stop", "-500.00"), ("partial", "+255.00")):
+            marker = f'<tr class="trade-{state}">'
+            self.assertEqual(grid.count(marker), 1)
+            self.assertIn(net, grid.split(marker)[1].split("</tr>")[0])
+
+    def test_breakout_row_colours(self):
+        from upstox_dashboard import signal_grid
+        for reason, state in (("target", "target"), ("stop", "stop"), ("trailing", "stop"),
+                              ("timeout", "partial"), (None, "open")):
+            trade = dict(side="PE", entry_bar=self.start, entry=50)
+            if reason:
+                trade.update(reason=reason, exit=51)
+            html = signal_grid({"SENSEX": Session(trades=[trade])})
+            self.assertIn(f'<tr class="trade-{state}">', html)
+
     def test_hide_empty_breakdown_until_first_entry(self):
         self.assertEqual(render_hits({}), "")
         self.assertEqual(render_hits({"NIFTY": Session()}), "")
@@ -120,27 +165,27 @@ class UpstoxTest(unittest.TestCase):
         self.assertIn("30.00", render_hits({"NIFTY": Session(trades=[trade])}))
 
     def test_repeated_candidates_one_entry(self):
-        self.spot[self.start+36*MINUTE] = (25000,25001,24999,25000)
+        self.spot[self.start+32*MINUTE] = (25000,25001,24999,25000)
         def counts(at):
             now = self.start + at*MINUTE
             day = simulate(self.spot, self.ce, self.pe, 50, 40, .05, as_of=now)
             return render_windows({"NIFTY": day}, now)
-        self.assertIn('<strong>1 signal</strong><span>1 breakout</span>', counts(37))
-        self.assertIn('<strong>1 signal</strong><span>2 breakouts</span>', counts(38))
+        self.assertIn('<strong>1 signal</strong><span>1 breakout</span>', counts(33))
+        self.assertIn('<strong>1 signal</strong><span>2 breakouts</span>', counts(34))
         self.assertIn('NIFTY · 2 CE / 0 PE', counts(90))
         self.assertIn('<strong>0 signals</strong><span>0 breakouts</span>', counts(90))
         del self.spot[self.start+25*MINUTE]
-        self.assertIn('Breakouts —', counts(38))
+        self.assertIn('Breakouts —', counts(34))
 
     def test_scheduled_wait_and_skip(self):
-        now = self.start + 45*MINUTE
+        now = self.start + 32*MINUTE
         day = simulate(self.spot, self.ce, self.pe, 100, 40, .05, as_of=now)
         first = render_windows({"NIFTY": day}, now)
-        self.assertEqual(first.count('<b>NEXT</b>'), 4)
-        self.assertEqual(first.count('Signals —'), 4)
+        self.assertEqual(first.count('<b>NEXT</b>'), 9)
+        self.assertEqual(first.count('Signals —'), 9)
         self.assertIn('<strong>0 signals</strong><span>1 breakout</span>', first)
         self.assertEqual(first.count('<b>WATCH</b>'), 1)
-        later = render_windows({"NIFTY": day}, self.start + 75*MINUTE)
+        later = render_windows({"NIFTY": day}, self.start + 40*MINUTE)
         self.assertEqual(later.count('<b>SKIP</b>'), 1)
         self.assertIn("daily loss limit", later)
 

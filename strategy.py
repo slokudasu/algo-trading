@@ -28,7 +28,7 @@ def assess(inputs, name, side, signal, boundary, lot, indicators, *, option=None
     previous = getattr(spot, "previous_close", None)
     if not previous:
         return "previous close unavailable"
-    opening = spot[min(spot)][0]
+    opening = spot[signal.replace(hour=9, minute=15, second=0, microsecond=0)][0]
     gap = opening / previous - 1
     if abs(gap) >= .01 and signal + MINUTE < signal.replace(hour=10, minute=0):
         return "large opening gap before 10:00"

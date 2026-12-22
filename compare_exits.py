@@ -13,7 +13,7 @@ def compare(manifest, *, daily=False, scalps=False):
     if daily:
         modes["Trend, volume and momentum"] = {"filtered": True}
         modes["Retest v2"] = {"enhanced": True}
-        modes["Retest INR 500 SL / 700 TR"] = {"enhanced": True, "rupee_exits": True}
+        modes["Retest INR 500 SL / 700-1000 TR"] = {"enhanced": True, "rupee_exits": True}
         modes["Confirmed option breakout"] = {"confirmed": True}
     if scalps:
         from scalping import SETUPS
@@ -53,8 +53,8 @@ def compare(manifest, *, daily=False, scalps=False):
                 print(f"{day}: incomplete paired quote or prior close data; Retest v2 unavailable")
                 modes.pop("Retest v2", None)
                 results.pop("Retest v2", None)
-                modes.pop("Retest INR 500 SL / 700 TR", None)
-                results.pop("Retest INR 500 SL / 700 TR", None)
+                modes.pop("Retest INR 500 SL / 700-1000 TR", None)
+                results.pop("Retest INR 500 SL / 700-1000 TR", None)
             for name, settings in modes.items():
                 indices = simulate_indices(instruments, float(row["fees"]), float(row["slip"]), **settings)
                 trades = [trade for index in indices.values() for trade in index.trades]

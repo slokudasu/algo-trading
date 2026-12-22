@@ -13,6 +13,34 @@ def save_json(path, data):
     temp.replace(path)
 
 
+def preopen_bars(folder, name, now, quote=None):
+    """Keep timestamped feed samples separate from regular-session candles."""
+    path = folder / f"{name}-preopen.json"
+    start = now.replace(hour=9, minute=0, second=0, microsecond=0)
+    end = start.replace(minute=15)
+    samples = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+    if quote and start <= now < end:
+        try:
+            stamp = datetime.fromisoformat(quote["timestamp"]).astimezone(now.tzinfo)
+            price = float(quote["last_price"])
+        except (TypeError, ValueError, KeyError, OverflowError):
+            pass
+        else:
+            if (start <= stamp <= now and (now-stamp).total_seconds() < 60
+                    and math.isfinite(price) and price > 0):
+                samples[stamp.isoformat()] = price
+                folder.mkdir(parents=True, exist_ok=True)
+                save_json(path, samples)
+    bars = {}
+    for key, price in sorted(samples.items()):
+        stamp = datetime.fromisoformat(key)
+        if start <= stamp < end and stamp <= now and math.isfinite(price) and price > 0:
+            minute = stamp.replace(second=0, microsecond=0)
+            opening, high, low, _ = bars.get(minute, (price,)*4)
+            bars[minute] = (opening, max(high, price), min(low, price), price)
+    return bars
+
+
 def capture(folder, name, expiry, strike, series, rows, observed):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{name}-{expiry}-{strike:g}.json"
@@ -43,6 +71,7 @@ def archive(folder, inputs, fees, slip):
             rows = [[t.isoformat(), *bars[t], bars.volume.get(t)] for t in sorted(bars)]
             save_json(folder / filename, {"data": {"candles": rows,
                       "quotes": {t.isoformat(): q for t, q in bars.quotes.items()},
+                      "preopen_range": getattr(bars, "preopen_range", None),
                       "previous_close": getattr(bars, "previous_close", None)}})
             columns.append(prefix + kind)
             values.append(filename)

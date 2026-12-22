@@ -2,7 +2,7 @@
 import argparse
 import json
 import math
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from strategy import assess, loss_controls
 from market_flow import flow_score, latest_sweep
 from statistics import median
@@ -22,8 +22,9 @@ SESSION_MINUTES = 375  # 09:15 to 15:30 IST
 SCAN_END = SESSION_MINUTES - 10  # last entry at 15:20 IST
 MORNING_END = 65  # 10:20 IST
 EARLY_RANGE_MINUTES = 5
-WINDOWS = ((0, 75), (75, 135), (135, 195), (195, 255), (255, SCAN_END))
-MAX_SETUPS = len(WINDOWS)
+MAX_SETUPS = 10
+WINDOWS = tuple((i * SCAN_END // MAX_SETUPS, (i + 1) * SCAN_END // MAX_SETUPS)
+                for i in range(MAX_SETUPS))
 
 
 @dataclass
@@ -80,18 +81,21 @@ def market_distances(candles):
 
 MAX_TRADE_LOSS = 500
 NET_TARGET = 700
+MAX_NET_TARGET = 1000
+DAILY_LOSS_LIMIT = 5000
 PRICE_TICK = Decimal("0.05")
 
 
-def rupee_levels(entry, lot, fees, slip):
+def rupee_levels(entry, lot, fees, slip, *, extended=False):
     """Use the first tick meeting each net INR bound after exit costs."""
     entry, fees, slip = (Decimal(str(x)) for x in (entry, fees, slip))
 
-    def trigger(net):
+    def trigger(net, rounding=ROUND_CEILING):
         raw = entry + slip + (net + fees) / lot
-        return float((raw / PRICE_TICK).to_integral_value(rounding=ROUND_CEILING) * PRICE_TICK)
+        return float((raw / PRICE_TICK).to_integral_value(rounding=rounding) * PRICE_TICK)
 
-    return trigger(-MAX_TRADE_LOSS), trigger(NET_TARGET)
+    target = trigger(MAX_NET_TARGET, ROUND_FLOOR) if extended else trigger(NET_TARGET)
+    return trigger(-MAX_TRADE_LOSS), target
 
 
 def exit_levels(buy_price, stop_points=STOP_POINTS, target_points=TARGET_POINTS):
@@ -104,6 +108,7 @@ def read(path):
     data = json.loads(Path(path).read_text(encoding="utf-8-sig"))["data"]
     bars = parse_candles(data["candles"])
     bars.previous_close = data.get("previous_close")
+    bars.preopen_range = data.get("preopen_range")
     bars.quotes = {datetime.fromisoformat(t): q for t, q in data.get("quotes", {}).items()}
     return bars
 
@@ -206,15 +211,17 @@ def entry_filter(spot, option, start, i, side, indicators=None):
     return None
 
 
-def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False):
+def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False):
     return simulate_indices({"NIFTY": (spot, ce, pe, lot)}, fees, slip, capital,
                             daily_loss, as_of=as_of, fixed=fixed, guarded=guarded, momentum=momentum,
                             morning_only=morning_only, confirmed=confirmed, filtered=filtered, enhanced=enhanced,
                             rupee_exits=rupee_exits)["NIFTY"]
 
 
-def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3):
+def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3):
     """With as_of, use only closed bars for signals and allow an unfinished trade."""
+    if daily_loss is None:
+        daily_loss = DAILY_LOSS_LIMIT if rupee_exits or scalp is not None else 2000
     if not all(math.isfinite(x) and x > 0 for x in (capital, daily_loss)):
         raise ValueError("Capital and daily loss limit must be positive")
     if any(lot <= 0 for _, _, _, lot in instruments.values()) or not all(math.isfinite(x) and x >= 0 for x in (fees, slip)):
@@ -411,10 +418,17 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                         trade["active_stop"] = active_stop
                         changes.append((start + (j + 1) * MINUTE, active_stop))
                     # Extend only an untouched target, once, starting next minute.
-                    if (not rupee_exits and momentum and not trade["target_changes"] and j <= i + 8
+                    if (momentum and not scalp and not trade["target_changes"] and j <= i + 8
                             and close >= entry + 0.8 * reward and close > o
                             and close >= floor + 0.75 * (h - floor) and active_stop >= cost_recovery):
-                        target = round(target + risk / 2, 10)
+                        if rupee_exits:
+                            _, target = rupee_levels(entry, lot, fees, slip, extended=True)
+                            trade["target_net_inr"] = MAX_NET_TARGET
+                            trade["planned_gain"] = round((target - entry - slip) * lot - fees, 8)
+                            trade["net_ratio"] = trade["planned_gain"] / planned_loss
+                            trade["target_points"] = round(target - entry, 10)
+                        else:
+                            target = round(target + risk / 2, 10)
                         trade["target"] = target
                         trade["target_changes"].append((start + (j + 1) * MINUTE, target))
                 continue
@@ -487,6 +501,18 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=2000, *,
                 armed[name] = True
                 continue
             side = breakout_side(close, high, low, buffer)
+            # Check both the original breakout and any retest before issuing alerts.
+            auction = getattr(spot, "preopen_range", None)
+            if enhanced and window == 0 and auction and side and (armed[name] or name in pending):
+                pre_low, pre_high = auction
+                if (side == "CE" and close <= pre_high) or (side == "PE" and close >= pre_low):
+                    pending.pop(name, None)
+                    armed[name] = False
+                    day.watch_note = f"{side} skipped. Pre-open range not cleared."
+                    day.skipped.append(dict(status="Skipped: pre-open range not cleared",
+                                            window=window, side=side, net_inr=0,
+                                            ending_inr=capital+portfolio.net))
+                    continue
             first = i
             if name in pending:
                 first, expected, slot = pending[name]

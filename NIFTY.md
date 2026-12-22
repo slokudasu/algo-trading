@@ -16,9 +16,11 @@ Example with illustrative costs and quantity only. Replace 10 with the contract 
 
 The index high and low from 09:15 through 09:29 define the range. Scan one-minute bars starting from 09:30 through 15:19 IST for entries through 15:20 IST. A qualifying close must clear the range by at least 10% of its width. Select CE above or PE below. This buffer is experimental. Buy one lot at the following minute open plus slippage if the checks pass.
 
-Monitoring begins at 09:15. After five closed candles, the first window counts provisional breakouts against the developing range. These counts do not trigger entries. The full 15-minute opening range and trend checks still apply to trades.
+Background quote, depth and strike checks begin at 09:00 IST. Pre-open checks cannot generate entries. The opening range still starts at 09:15. After five closed candles, the first window counts provisional breakouts against the developing range. These counts do not trigger entries. The full 15-minute opening range and trend checks still apply to trades.
 
-Five paper signal windows begin at 09:15, 10:30, 11:30, 12:30 and 13:30 IST. The last one ends at 15:20. If a 15:20 entry times out, the simulation uses the final 15:29 candle close at 15:30 IST. The signal candle start determines the window, including a 10:29 candle with a 10:30 entry. Each window allows one qualifying trade across both indices. NEXT means scheduled, WATCH means scanning and SKIP means no qualifying entry or a pause. Unused slots expire. No overlapping trades. Ignore index moves through the exit bar and require a later close inside the range before the next breakout. A rejected breakout also needs a reset and does not count toward five. The scanner cannot know the five best trades in advance.
+The default monitor samples timestamped index quotes from 09:00 until just before 09:15 IST. The pre-open chart uses sampled one-minute bars, so it can miss moves between polls. Each index has a separate file under paper_history/YYYY-MM-DD. Quotes older than a minute and future quotes are ignored. With prices from at least two distinct minutes and a non-flat range, the first window requires both breakout and retest closes above the pre-open high for CE or below the pre-open low for PE. A failed check requires a reset inside the regular opening range. Missing or flat samples leave the regular filters in effect. The enhanced strategy needs a separate retest candle, so its earliest entry is 09:32 IST. No filter eliminates stop losses.
+
+The first of ten paper signal windows runs from 09:00 to 09:51 IST. The remaining nine windows run from 09:51 to 15:20 IST. The last one ends at 15:20. If a 15:20 entry times out, the simulation uses the final 15:29 candle close at 15:30 IST. The signal candle start determines the window, including a 10:29 candle with a 10:30 entry. Each window allows one qualifying trade across both indices. NEXT means scheduled, WATCH means scanning and SKIP means no qualifying entry or a pause. Unused slots expire. No overlapping trades. Ignore index moves through the exit bar and require a later close inside the range before the next breakout. A rejected breakout also needs a reset and does not count toward ten. The scanner cannot know the ten best trades in advance.
 
 For the selected option, average the last five completed one-minute true ranges, including gaps from the previous close. This requires six candles ending with the breakout minute. Skip a flat market or an average above 4 points. Fix the initial distances at entry.
 
@@ -42,7 +44,7 @@ These are unvalidated parameters. Candle fills omit latency, bid/ask dynamics an
 
 ## Compare paper exits
 
-Add `--previous` to the nifty.py command for the earlier adaptive rules without these three safeguards, or `--fixed` for the 10/12 baseline. Use --morning-only to reproduce the earlier unscheduled 09:30–10:19 scanner. The report also shows losing stop exits and days reaching all five trades. Create a CSV with one row per trading day. File paths are relative to the CSV. Use the same contract selection method across dates, include losing and no-trade sessions and supply realistic costs and lot sizes.
+Add `--previous` to the nifty.py command for the earlier adaptive rules without these three safeguards, or `--fixed` for the 10/12 baseline. Use --morning-only to reproduce the earlier unscheduled 09:30–10:19 scanner. The report also shows losing stop exits and days reaching all ten trades. Create a CSV with one row per trading day. File paths are relative to the CSV. Use the same contract selection method across dates, include losing and no-trade sessions and supply realistic costs and lot sizes.
 
     spot,ce,pe,lot,fees,slip
     day1/spot.json,day1/ce.json,day1/pe.json,50,40,0.05
@@ -51,7 +53,7 @@ Append columns `sensex_spot,sensex_ce,sensex_pe,sensex_lot` for a combined repla
 
 ## Signal dashboard
 
-Run `python dashboard.py --open` for synthetic scenarios. Select **Five windows** to see a fifth entry after two losses. The generated signals.html works offline.
+Run `python dashboard.py --open` for synthetic scenarios. Select **Ten windows** to see a fifth entry after two losses. The generated signals.html works offline.
 
 To generate replay.html from a saved session, replace the example contract details and costs below with the actual inputs. The chart labels use your strike and expiry and cannot verify them from candles.
 
@@ -84,7 +86,7 @@ Each IST date has separate `demo` and `paper` rows. Repeated saves update the da
 
 ### Run the monitor
 
-Use the NIFTY and SENSEX buttons on the same page. Switching the view leaves the simulation unchanged. Each index uses its own spot candles, nearest listed expiry, opening strike, option prices and lot size. The dashboard uses both feeds and shares the ₹10,000 capital, ₹2,000 daily loss budget, five-setup cap and single open position. If either feed fails, shared paper signals pause. Simultaneous qualifying breakouts give NIFTY first consideration. After a position closes, each index must return inside its own opening range before qualifying again.
+Use the NIFTY and SENSEX buttons on the same page. Switching the view leaves the simulation unchanged. Each index uses its own spot candles, nearest listed expiry, opening strike, option prices and lot size. The dashboard uses both feeds and shares the ₹10,000 capital, ₹5,000 daily loss budget, ten-setup cap and single open position. If either feed fails, shared paper signals pause. Simultaneous qualifying breakouts give NIFTY first consideration. After a position closes, each index must return inside its own opening range before qualifying again.
 
 SENSEX uses the same experimental thresholds as NIFTY. Neither has been validated using real trading sessions. On phones the option chain starts collapsed. Tap its heading to expand it.
 
@@ -115,7 +117,7 @@ Run `python upstox_dashboard.py --mysql --port 53917` after stopping the previou
 
 The new monitor checks the last one-minute change and two completed five-minute index closes in the breakout direction. Over ten minutes, directional progress must cover at least 35% of absolute close changes. The breakout candle must move in that direction and close in the outer quarter of its range.
 
-Both bought options need a rising close above the previous five highs and regular-session VWAP (volume-weighted typical price), volume above the previous five-minute average and a simple 14-change RSI between 55 and 80. Missing option minutes or volume since 09:15 block entry. These experimental thresholds retain the existing five-entry limit and exposure limits.
+Both bought options need a rising close above the previous five highs and regular-session VWAP (volume-weighted typical price), volume above the previous five-minute average and a simple 14-change RSI between 55 and 80. Missing option minutes or volume since 09:15 block entry. These experimental thresholds retain the existing ten-entry limit and exposure limits.
 
 Compare the Trend, volume and momentum row with Adaptive using python compare_exits.py sessions.csv. Include volume immediately after close in each option candle. For forward validation, run the monitor throughout new sessions and compare saved paper breakdowns with same-date replays after fees and slippage. Include zero-entry days. No trades means the win rate is unknown.
 
@@ -123,7 +125,9 @@ Compare the Trend, volume and momentum row with Adaptive using python compare_ex
 
 Run the monitor with `python upstox_dashboard.py --mysql --port 8765`. The default dashboard uses the enhanced strategy. The offline demo and --confirmed preserve their earlier rules.
 
-The two indices share five slots, a daily loss budget and a loss streak. A buffered opening-range break must retest within five completed minutes in the same slot and close back beyond the boundary. The strategy checks rolling 1, 5 and 15 minute direction, the other index's five-minute direction, recent swing levels and prior close. A gap of at least 1% blocks entries before 10:00 IST. Relative volume and the existing sideways rules still apply.
+The paper dashboard budgets ₹5,000 in combined daily losses and plans up to ₹500 risk per trade. The initial ₹700 net target can extend once toward ₹1,000 after a strong close reaches 80% of the initial move and the trailing stop covers costs. Prices are rounded to tradable ticks after modeled charges and slippage. Ten target exits would total approximately ₹7,000–₹10,000. Gaps, early exits, skipped signals and the loss halt can change the result.
+
+The two indices share ten slots, a daily loss budget and a loss streak. A buffered opening-range break must retest within five completed minutes in the same slot and close back beyond the boundary. The strategy checks rolling 1, 5 and 15 minute direction, the other index's five-minute direction, recent swing levels and prior close. A gap of at least 1% blocks entries before 10:00 IST. Relative volume and the existing sideways rules still apply.
 
 Entry requires a positive two-sided quote from the signal minute with spread at most 1% of bid and volume of at least five lots. The last observed quote for each minute is stored locally. Missing historical quotes prevent retrospective entries. The candle-only fallback cannot qualify. A score of 85/100 is required. Lower scores from 75 can qualify on a subsequent retest before expiry. The score is a rule total, not a probability. Simultaneous candidates are ranked by score.
 
@@ -152,6 +156,6 @@ The local dashboard subscribes to the Upstox V3 full feed for the two selected e
 
 Run `python compare_exits.py paper_history --scalps` to compare the opening-range retest baseline with EMA 9/21 crosses, option VWAP pullbacks, index sweep reversals and volume-backed bursts. Each setup and their combined portfolio run separately with 1, 2 and 3 minute timeouts. Add `--holdout N` to reserve the last N days once more sessions are archived.
 
-The replay uses the archived opening-strike CE/PE pair for each index, with no all-strike or depth reconstruction. Missing quotes cannot authorize an entry. It uses completed candles, prior-close, spread, trend, volume, RSI and sideways checks. The simulation enters on the next minute using the higher of its open and the observed ask plus slippage. Stops and targets take priority over timeouts. Losing scalp timeouts count toward cooldowns and the three-loss halt. Each run shares five slots across indices and includes modeled fees and slippage. Planned INR 500 risk is not a guaranteed cap on gap losses.
+The replay uses the archived opening-strike CE/PE pair for each index, with no all-strike or depth reconstruction. Missing quotes cannot authorize an entry. It uses completed candles, prior-close, spread, trend, volume, RSI and sideways checks. The simulation enters on the next minute using the higher of its open and the observed ask plus slippage. Stops and targets take priority over timeouts. Losing scalp timeouts count toward cooldowns and the three-loss halt. Each run shares ten slots across indices and includes modeled fees and slippage. Planned INR 500 risk is not a guaranteed cap on gap losses.
 
 These experiments have no live alert, order or MySQL write path. A zero-trade run supplies no win-rate estimate. Compare outcomes and drawdowns on separate later sessions before considering activation.

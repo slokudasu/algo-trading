@@ -25,16 +25,16 @@ def demo(direction, premium=24):
 
 
 def demo_limit():
-    """Fictional breakouts in five windows exercise the five-entry cap."""
+    """Fictional breakouts in ten windows exercise the ten-entry cap."""
     spot, _, _ = demo(0)
     times = sorted(spot)
     ce = dict.fromkeys(times, (24, 24.5, 23.5, 24))
     pe = ce.copy()
-    for n, i in enumerate(range(16, 316, 60)):
+    for n, i in enumerate(range(16, 360, 36)):
         close = 25020 if n % 2 == 0 else 24980
         spot[times[i]] = (25000, max(close, 25000), min(close, 25000), close)
         option = ce if n % 2 == 0 else pe
-        option[times[i+1]] = (24, 38, 23, 24) if n in (1, 4) else (24, 25, 19, 24)
+        option[times[i+1]] = (24, 38, 23, 24) if n not in (0, 3) else (24, 25, 19, 24)
     return spot, ce, pe
 
 
@@ -142,7 +142,7 @@ def main():
             parser.error('Use --files with contract details')
         mode = 'Synthetic demo · Fictional prices and lot size'
         panels = {name:panel(d,25000,date(2026,1,6),50,40,.05) for name,d in
-                  [('Call breakout',demo(1)),('Put breakdown',demo(-1)),('Five windows',demo_limit()),
+                  [('Call breakout',demo(1)),('Put breakdown',demo(-1)),('Ten windows',demo_limit()),
                    ('Budget skip',demo(1,45)),('No breakout',demo(0))]}
     options = ''.join(f'<option>{name}</option>' for name in panels)
     content = ''.join(f'<section {"" if i==0 else "hidden"}>{body}</section>' for i,body in enumerate(panels.values()))

@@ -25,7 +25,7 @@ from urllib.parse import quote, urlencode
 
 from dashboard import chart, demo, trailing_display
 from mysql_journal import JournalError, local_journal
-from nifty import Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, MAX_TRADE_LOSS, NET_TARGET, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices
+from nifty import Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, MAX_TRADE_LOSS, NET_TARGET, MAX_NET_TARGET, DAILY_LOSS_LIMIT, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices
 
 INDEX = "NSE_INDEX|Nifty 50"
 INDICES = {"NIFTY": INDEX, "SENSEX": "BSE_INDEX|SENSEX"}
@@ -65,6 +65,7 @@ class Market:
         self._denied = {}
         self._contracts = {}
         self._quotes = {}
+        self.index_quotes = {}
         self._bars = {}
         self._cache_day = None
         self._closed = {}
@@ -244,6 +245,24 @@ class Market:
             return self._chain_from_candles(expiry, index, day or date.today())
         return [r for r in rows if r["underlying_key"] == index and r["expiry"] == expiry.isoformat()]
 
+    def index_closes(self):
+        """Derive the comparison close from the same quote as its daily move."""
+        closes = {}
+        self.index_quotes = {}
+        query = urlencode({"instrument_key": ",".join(INDICES.values())})
+        try:
+            quotes = self._get("/v2/market-quote/quotes?" + query)
+            for key in INDICES.values():
+                item = quotes.get(key.replace("|", ":"), {})
+                self.index_quotes[key] = item
+                price, change = item.get("last_price"), item.get("net_change")
+                if all(isinstance(v, (int, float)) and math.isfinite(v) for v in (price, change)):
+                    if price > 0 and price > change:
+                        closes[key] = round(price - change, 2)
+        except (DataError, OSError, HTTPException, ValueError, TypeError, AttributeError, KeyError):
+            pass  # Optional display data must never interrupt signal processing.
+        return closes
+
     def fill_depth(self, contracts, rows, strike):
         """Use full market depth for the exact opening strike, even after spot moves."""
         row = next((r for r in rows if float(r["strike_price"]) == strike), None)
@@ -373,23 +392,44 @@ class Market:
         return bars
 
 
-def premium(row, side):
-    value = ((row.get(side) or {}).get("market_data") or {}).get("ltp")
-    return f"{value:,.2f}" if isinstance(value, (float, int)) and math.isfinite(value) and value > 0 else "—"
+def chain_table(rows, spot, breaks=(), previous_close=None):
+    def quote(row, field, key):
+        value = ((row.get(field) or {}).get("market_data") or {}).get(key)
+        return value if isinstance(value, (int, float)) and math.isfinite(value) and value > 0 else 0
 
-
-def chain_table(rows, spot, breaks=()):
     def cell(row, side, field):
-        flag = '<b class="profit" title="Above prior five sampled minute highs"> &#8593;</b>' if (
+        price = quote(row, field, "ltp")
+        close = quote(row, field, "close_price")
+        flag = '<b class="profit" title="Above prior five sampled minute highs"> ↑</b>' if (
             float(row["strike_price"]), side) in breaks else ""
-        return premium(row, field) + flag
+        amount = f"₹{price:,.2f}" if price else "—"
+        change = "—"
+        if price and close:
+            pct = (price / close - 1) * 100
+            color = "up" if pct > 0 else "down" if pct < 0 else ""
+            change = f'<span class="{color}">{pct:+.2f}%</span>' if pct else "0.00%"
+        return f'<td>{amount}{flag}<small>{change}</small></td>'
 
-    nearby = sorted(rows, key=lambda r: abs(float(r["strike_price"]) - spot))
-    ordered = sorted(nearby, key=lambda r: float(r["strike_price"]))
-    return "".join(
-        f'<tr class="{"atm" if row is nearby[0] else ""}"><td>{cell(row, "CE", "call_options")}</td>'
-        f'<th>{float(row["strike_price"]):,.0f}</th><td>{cell(row, "PE", "put_options")}</td></tr>'
-        for row in ordered)
+    ordered = sorted(rows, key=lambda row: float(row["strike_price"]))
+    atm = min(ordered, key=lambda row: abs(float(row["strike_price"]) - spot))
+    marker = f"{spot:,.2f}"
+    if previous_close and math.isfinite(previous_close) and previous_close > 0:
+        delta = round(spot - previous_close, 2)
+        marker += f"  {delta:+,.2f} ({abs(delta)/previous_close:.2%})"
+    line = f'<tr class="spot-line"><td colspan="3"><span>{marker}</span></td></tr>'
+    position = sum(float(row["strike_price"]) <= spot for row in ordered)
+    fields = ("call_options", "put_options")
+    peak = max(quote(row, field, "oi") for row in ordered for field in fields) or 1
+    result = []
+    for row in ordered:
+        bars = "".join(f'<i style="width:{49*quote(row, field, "oi")/peak:.2f}%"></i>'
+                       for field in fields)
+        result.append(
+            f'<tr class="{"atm" if row is atm else ""}">{cell(row, "CE", fields[0])}'
+            f'<th scope="row"><span>{float(row["strike_price"]):,.0f}</span>'
+            f'<div class="oi">{bars}</div></th>{cell(row, "PE", fields[1])}</tr>')
+    result.insert(position, line)
+    return "".join(result)
 
 
 def index_chart(bars):
@@ -540,7 +580,7 @@ def points_label(points):
     return f'<span class="{tone}">{text} pts</span>'
 
 
-def signal_grid(sessions):
+def signal_grid(sessions, strikes=None):
     trades = sorted(((t["entry_bar"], name, t) for name, day in sessions.items()
                      for t in day.trades if "entry_bar" in t), key=lambda item: item[0])
     if not trades:
@@ -554,14 +594,17 @@ def signal_grid(sessions):
         net = f'{trade["net_inr"]:+,.2f}' if "net_inr" in trade else "-"
         levels = "".join(f"<td>{trade[k]:.2f}</td>" if k in trade else "<td>-</td>"
                          for k in ("stop", "active_stop", "target"))
-        contract = f'{trade["strike"]:,.0f}' if "strike" in trade else "-"
-        marker = '' if "exit" in trade else ' class="confirmed"'
+        strike = trade.get("strike", (strikes or {}).get(name))
+        contract = f"{strike:,.0f}" if strike else "-"
+        state = {"target": "target", "stop": "stop", "trailing": "stop",
+                 "timeout": "partial"}.get(trade.get("reason"), "open")
+        marker = f' class="trade-{state}"'
         rows.append(f'<tr{marker}><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
                     f'<td>{name} {trade["side"]}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
                     f'{levels}<td>{trade.get("score", "-")}</td><td>{outcome}</td><td>{sold}</td><td>{net}</td></tr>')
     return ('<div class="signal-grid"><table><thead><tr><th>Sl No</th><th>Entry date &amp; time (IST)</th>'
-            '<th>Signal</th><th>Strike</th><th>Buy</th><th>Score / 100</th><th>Outcome</th><th>Exit IST</th><th>Net INR</th>'
-            '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
+            '<th>Signal</th><th>Strike</th><th>Buy</th><th>Initial SL</th><th>Active SL</th><th>Target</th><th>Score / 100</th><th>Outcome</th><th>Exit IST</th><th>Net INR</th>'
+            '</tr></thead><tbody>' + "".join(reversed(rows)) + '</tbody></table></div>')
 
 
 def render_hits(sessions, strikes=None):
@@ -600,10 +643,14 @@ def render_hits(sessions, strikes=None):
             f'<div class="hit-grid"><table><thead><tr><th scope="col">Index</th>'
             f'<th scope="col">Call / Put</th><th scope="col">Buy price · IST</th>{headers}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>'
-            f'<div class="signal-list">{signal_grid(sessions)}</div>'
+            f'<div class="signal-list">{signal_grid(sessions, strikes)}</div>'
             '<p>SL includes initial and trailing stops. TR means target reached. '
             'Points are exit minus entry per option unit, including simulated slippage and excluding fees. '
             'Buy prices are simulated option premiums. Only closed trades count toward exit totals.</p></section>')
+
+
+MONITOR_START = (9, 0)
+SESSION_OPEN = (9, 15)
 
 
 def render_windows(sessions, now, unavailable=False, idle=False):
@@ -617,6 +664,8 @@ def render_windows(sessions, now, unavailable=False, idle=False):
     cells = []
     for n, (left, right) in enumerate(WINDOWS):
         begin, end = start + left * MINUTE, start + right * MINUTE
+        if n == 0:
+            begin = start.replace(hour=MONITOR_START[0], minute=MONITOR_START[1])
         if n in trades:
             name, trade = trades[n]
             state = f'#{trade["signal_no"]} {name} {trade["side"]}'
@@ -634,6 +683,8 @@ def render_windows(sessions, now, unavailable=False, idle=False):
         elif unavailable or idle or now.weekday() >= 5:
             note = "Feed paused" if unavailable else "Weekend" if now.weekday() >= 5 else "No session"
             state, style = "SKIP", "skip"
+        elif begin <= now < start:
+            state, note, style = "WATCH", "Pre-open checks", "watch"
         elif halted and n > max(trades, default=-1):
             state, note, style = "SKIP", halted, "skip"
         elif now >= end:
@@ -684,7 +735,7 @@ def completed_through(inputs, now):
     return limit if limit < boundary else now
 
 
-def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False):
+def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None):
 
     strikes, contract_info = {}, {}
     warnings = []
@@ -692,10 +743,23 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     prices, expiries, chains, labels, inputs, errors = {}, {}, {}, {}, {}, {}
     charts, chart_days = {}, {}
     scan = StrikeScan(folder, market, now.date()) if filtered and feed == "paper" else None
-    trading_day = now.weekday() < 5 and (now.hour, now.minute) >= (9, 15)
+    clock = (now.hour, now.minute)
+    preopen = now.weekday() < 5 and MONITOR_START <= clock < SESSION_OPEN
+    trading_day = now.weekday() < 5 and clock >= SESSION_OPEN
     idle = False
     for name, index in INDICES.items():
         try:
+            auction = (auction_bars or {}).get(name, {})
+            levels = None
+            auction_note = "Pre-open range unavailable"
+            if auction:
+                low = min(b[2] for b in auction.values())
+                high = max(b[1] for b in auction.values())
+                auction_note = f"09:00–09:15 · Low {low:,.2f} · High {high:,.2f} · {len(auction)}/15 min sampled"
+                if low < high and len(auction) >= 2:
+                    levels = (low, high)
+                else:
+                    auction_note += " · Insufficient movement or coverage"
             expiry, contracts = market.contracts(now.date(), index)
             expiries[name] = expiry.strftime("%d %b %Y")
             rows = market.chain(expiry, index, now.date())
@@ -706,13 +770,28 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
             if not math.isfinite(spot) or spot <= 0:
                 raise DataError("No valid spot price.")
             prices[name] = f"{spot:,.2f}"
-            chains[name] = chain_table(rows, spot)
+            reference = (index_closes or {}).get(index)
+            chains[name] = chain_table(rows, spot, previous_close=reference)
+            if preopen:
+                # No opening strike or regular-session candles exist yet.
+                if scan:
+                    if market.flow is None:
+                        market.flow = LiveFlow(market)
+                    picks = scan.record(name, expiry, None, None, rows, contracts, observed, fees, slip)
+                    chains[name] = chain_table(rows, spot, scan.breaks[name], reference)
+                    labels[name] = f'{len(rows)} strikes checked · Eligible quotes {len(picks["CE"])} CE / {len(picks["PE"])} PE'
+                else:
+                    labels[name] = f"{len(rows)} strikes checked"
+                labels[name] += f"<br>{auction_note}"
+                charts[name], chart_days[name] = auction, now.date()
+                continue
             if trading_day:
                 try:
                     labels[name], inputs[name], strikes[name] = load_session(market, index, contracts, now)
                     contract_info[name] = (expiry, strikes[name], inputs[name][3])
                     if filtered:
                         bars = inputs[name][0]
+                        bars.preopen_range = levels
                         bars.previous_close = market._last_close(index, now.date()-timedelta(days=1))
                         if not bars.previous_close:
                             raise DataError("Previous session close unavailable.")
@@ -723,7 +802,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                             picks = scan.record(name, expiry, strikes[name], inputs[name], rows,
                                                 contracts, observed, fees, slip)
                             metrics = scan.metrics[name]
-                            chains[name] = chain_table(rows, spot, scan.breaks[name])
+                            chains[name] = chain_table(rows, spot, scan.breaks[name], reference or bars.previous_close)
                             labels[name] = (f'<span>{len(rows)} strikes | {2*len(rows)} CE/PE contracts</span>'
                                             f'<span>Spread and premium pass: {len(picks["CE"])} CE / {len(picks["PE"])} PE</span>')
                             covered = sum("observed_ms" in x for x in metrics.values())
@@ -731,6 +810,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                             labels[name] += f'<span>Depth {mode} | {covered}/{len(metrics)} fresh</span>'
                             if len(rows)*2 < len(contracts):
                                 warnings.append(name + " partial chain")
+                        labels[name] += f"<span>{auction_note}</span>"
                         if not paper_history.capture(folder, name, expiry, strikes[name],
                                                      inputs[name], rows, observed):
                             if not scan or not any(picks.values()):
@@ -759,14 +839,14 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 if cutoff < now:
                     warnings.append(f"Waiting for {cutoff:%H:%M} IST candles")
             sessions = simulate_indices(inputs, fees, slip, as_of=cutoff, confirmed=confirmed, filtered=filtered,
-                                        enhanced=filtered, rupee_exits=feed == "paper", scan=scan)
+                                        enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan)
         except (OSError, HTTPException):
             errors["Session"] = "Strike history unavailable. Retrying."
         except DataError as exc:
             errors["Session"] = str(exc)
         except (ValueError, KeyError, TypeError, IndexError, OverflowError):
             errors["Session"] = "Missing or invalid candles or contract details."
-    total = "Shared limits · Waiting for session"
+    total = "Pre-open checks · Entries locked" if preopen else "Shared limits · Waiting for session"
     if errors:
         total = "Shared signals paused"
     elif sessions:
@@ -785,7 +865,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 warnings.append("Duplicate tokens. Run python setup_quotes.py with a separate Upstox app token")
             else:
                 warnings.append("Quote access denied. Check upstox.quotes.token.local")
-        total = f"Retest | SL cap INR {MAX_TRADE_LOSS} / TR net INR {NET_TARGET} | " + " | ".join(warnings + [total])
+        total = "Retest | " + " | ".join(warnings + [total])
         if sessions and (cutoff.hour, cutoff.minute) >= (15, 30) and not (folder / "sessions.csv").exists():
             try:
                 paper_history.archive(folder, inputs, fees, slip)
@@ -815,6 +895,9 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
         if errors:
             message = " ".join(f"{source}: {reason}" for source, reason in errors.items())
             signal = f"<h2>Signal paused</h2><p>{message}</p>"
+        elif preopen:
+            signal = (f'<h2>Pre-open checks</h2><p>{labels[name]}</p>'
+                      '<p>Entries locked. Opening range starts at 09:15 IST.</p>')
         elif not trading_day or idle:
             signal = "<h2>Waiting for a regular session</h2><p>Quotes may be from the previous session.</p>"
         else:
@@ -860,6 +943,8 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
         chart_html = ""
         if charts.get(name):
             label = "Today's session" if chart_days[name] == now.date() else "Last session"
+            if preopen:
+                label = "Pre-open samples"
             chart_html = (f'<div class="row caption">Index · 1 min candles<b>'
                           f'{label} · {chart_days[name]:%a %d %b %Y}</b></div>'
                           f'<div class="chart">{index_chart(charts[name])}</div>')
@@ -897,12 +982,14 @@ def render_page(data, fees, slip):
             .replace("@ALERT_KIND", data["alerts"][0]["kind"] if data.get("alerts") else "")
             .replace("@SOUND", data.get("sound", "Off"))
             .replace("@DAY", data["day"])
-            .replace("@RISK", (f"Planned loss up to INR {MAX_TRADE_LOSS}, net target INR {NET_TARGET} per trade, rounded to option ticks."
-                               if data.get("feed") == "paper" else f"Demo risk limit {RISK_FRACTION:.1%}."))
+            .replace("@PLAN", "" if data.get("feed") in ("paper", "sample") else "hidden")
+            .replace("@BUDGET", f"{DAILY_LOSS_LIMIT:,}" if data.get("feed") in ("paper", "sample") else "2,000")
+            .replace("@RISK", (f"Planned loss up to INR {MAX_TRADE_LOSS}, net target INR {NET_TARGET}–{MAX_NET_TARGET} per trade, rounded to option ticks."
+                               if data.get("feed") in ("paper", "sample") else f"Demo risk limit {RISK_FRACTION:.1%}."))
             .replace("@FEES", f"{fees:.2f}").replace("@SLIP", f"{slip:.2f}"))
 
 
-def preview(fees, slip, *, journal=None):
+def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=False):
     """Fictional sessions with non-overlapping call and put breakouts."""
     spot, ce, pe = demo(1)
     start = min(spot)
@@ -915,6 +1002,18 @@ def preview(fees, slip, *, journal=None):
         source = sensex[t] if i < 20 else sensex[shifted]
         second_spot[t] = tuple(82000 + (v - 25000) * 3 for v in source)
         second_put[t] = put[shifted]
+    if paper_plan:
+        # Drive the actual simulator with a target, a stop and a smaller time exit.
+        ce = ce.copy()
+        ce[start + 26*MINUTE] = (32.75, 40, 32.5, 34.5)
+        second_put[start + 90*MINUTE] = (58, 58.5, 40, 56.5)
+        # Reset the index inside its opening range before the next breakout.
+        for i in range(120, 140):
+            spot[start + i*MINUTE] = (25000, 25001, 24999, 25000)
+        for i in range(135, SESSION_MINUTES):
+            price = 38 + min(10, max(0, i - 141)) * .6
+            close = price + .6 if 141 <= i < 151 else price
+            ce[start + i*MINUTE] = (price, close + .5, price - .5, close)
     session = {INDEX: spot, "NIFTYCE": ce, "NIFTYPE": pe,
                INDICES["SENSEX"]: second_spot, "SENSEXCE": second_put, "SENSEXPE": second_put}
 
@@ -941,7 +1040,9 @@ def preview(fees, slip, *, journal=None):
         def candles(self, key, day, historical=False):
             return session[key]
 
-    page = snapshot(SampleMarket(), start + SESSION_MINUTES * MINUTE, fees, slip, journal=journal, feed="demo")
+    data = snapshot_data(SampleMarket(), start + minutes * MINUTE, fees, slip, journal=journal,
+                         feed="sample" if paper_plan else "demo", index_closes={INDEX: 24900, INDICES["SENSEX"]: 82300})
+    page = render_page(data, fees, slip)
     return (page.replace('<body data-live>', '<body>')
             .replace("READ ONLY · PAPER SIGNALS", "OFFLINE DEMO · SYNTHETIC DATA")
             .replace("<time>Requested ", "<time>Sample session · ")
@@ -1006,8 +1107,20 @@ def serve(market, args, journal=None):
                 market.flow = None
             market.reload_credentials()
             market.begin_snapshot(now.date())
+            closes = market.index_closes()
+            observed = datetime.now(IST)
+            auction_bars = {}
+            if now.weekday() < 5 and (now.hour, now.minute) >= MONITOR_START:
+                folder = paper_history.ROOT / now.date().isoformat()
+                for name, index in INDICES.items():
+                    try:
+                        auction_bars[name] = paper_history.preopen_bars(
+                            folder, name, observed, market.index_quotes.get(index))
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        print(f"{name} pre-open samples unavailable", file=sys.stderr)
             self.data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
-                                      confirmed=args.confirmed, filtered=not args.confirmed)
+                                      confirmed=args.confirmed, filtered=not args.confirmed,
+                                      index_closes=closes, auction_bars=auction_bars)
             if journal is not None and not self.data["available"]:
                 try:
                     saved = daily_breakdown(journal, now.date())
@@ -1023,7 +1136,7 @@ def serve(market, args, journal=None):
 
         def service_actions(self):
             now = datetime.now(IST)
-            if (now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) <= (15, 35)
+            if (now.weekday() < 5 and MONITOR_START <= (now.hour, now.minute) <= (15, 35)
                     and time.monotonic() >= self.refresh):
                 try:
                     self.update_snapshot()
@@ -1045,6 +1158,11 @@ def serve(market, args, journal=None):
         def do_GET(self):
             if self.headers.get("Host") != address:
                 self.send_error(404)
+                return
+            if self.path == "/demo":
+                # Two entries, one still open. Never write the sample to the journal.
+                page = preview(40, .05, minutes=152, paper_plan=True)
+                self.send_body(page.encode(), "text/html")
                 return
             if self.path.startswith("/api/breakdown/"):
                 try:

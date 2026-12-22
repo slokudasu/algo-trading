@@ -14,7 +14,7 @@ class RetestTests(unittest.TestCase):
         fixture = test_filters.FilterTests()
         fixture.setUp()
         self.start = fixture.start
-        self.inputs = fixture.full_session(["loss"] * 6)
+        self.inputs = fixture.full_session(["loss"] * 6, interval=60)
         for name, (spot, ce, pe, lot) in self.inputs.items():
             series = CandleSeries()
             series.update(spot)
@@ -51,6 +51,54 @@ class RetestTests(unittest.TestCase):
         self.assertEqual(first["entry"], opened["entry"])
         self.assertEqual(loss_controls(1, first), (2, 30))
         self.assertEqual(loss_controls(2, dict(reason="trailing", net_inr=10)), (0, 0))
+
+    def test_preopen_samples_restart_and_cutoff(self):
+        from paper_history import preopen_bars
+        from datetime import timedelta
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            start = self.start - 15*MINUTE
+            for sec, price in [(0, 99), (10, 110), (40, 97), (50, 102), (899, 100),
+                               (900, 9000), (901, 1)]:
+                now = start + timedelta(seconds=sec)
+                preopen_bars(folder, "NIFTY", now, dict(timestamp=now.isoformat(), last_price=price))
+            for sec in (-1, 1, 601):
+                stamp = start + timedelta(seconds=sec)
+                preopen_bars(folder, "NIFTY", start+10*MINUTE,
+                             dict(timestamp=stamp.isoformat(), last_price=999))
+            bars = preopen_bars(folder, "NIFTY", self.start)
+            self.assertEqual(bars, {start: (99, 110, 97, 102), self.start-MINUTE: (100,)*4})
+            self.assertFalse(preopen_bars(folder, "SENSEX", self.start))
+
+    def test_preopen_filter_both_directions(self):
+        for side, limit, pass_limit in (("CE", (90, 116), (90, 115)),
+                                       ("PE", (84, 110), (85, 110))):
+            if side == "PE":
+                for spot, *_ in self.inputs.values():
+                    for t, (o, h, low, c) in spot.items():
+                        spot[t] = (200-o, 200-low, 200-h, 200-c)
+                    spot.previous_close = 101
+            spot = self.inputs["NIFTY"][0]
+            spot.preopen_range = limit
+            self.assertFalse(self.run_day(16)["NIFTY"].watch)
+            self.assertFalse(self.run_day(18)["NIFTY"].trades)
+            self.assertTrue(self.run_day(80)["SENSEX"].trades)
+            spot.preopen_range = pass_limit
+            self.assertEqual(self.run_day(18)["NIFTY"].trades[0]["side"], side)
+
+    def test_preopen_reversal_and_archived_filter(self):
+        spot = self.inputs["NIFTY"][0]
+        spot.preopen_range = (90, 118)
+        spot[self.start+15*MINUTE] = (114, 121, 114, 120)
+        spot[self.start+16*MINUTE] = (115, 118, 114, 117)
+        self.assertTrue(self.run_day(16)["NIFTY"].watch)
+        day = self.run_day(18)["NIFTY"]
+        self.assertFalse(day.trades)
+        self.assertIn("pre-open range", day.skipped[0]["status"])
+        with tempfile.TemporaryDirectory() as folder:
+            from nifty import read
+            archive(Path(folder), self.inputs, 5, .05)
+            self.assertEqual(list(spot.preopen_range), read(Path(folder)/"spot.json").preopen_range)
 
     def test_archive_replay(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -120,6 +168,10 @@ class RetestTests(unittest.TestCase):
         from nifty import rupee_levels
         for lot in (20, 65):
             stop, target = rupee_levels(26.05, lot, 40, .05)
+            _, upper = rupee_levels(26.05, lot, 40, .05, extended=True)
+            extended_net = round((upper - 26.05 - .05) * lot - 40, 2)
+            self.assertLessEqual(extended_net, 1000)
+            self.assertGreater(extended_net, 1000 - lot * .05)
             for outcome in ("target", "stop"):
                 spot, ce, pe, _ = self.inputs["NIFTY"]
                 self.inputs["NIFTY"] = spot, ce, pe, lot

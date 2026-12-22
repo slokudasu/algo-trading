@@ -58,7 +58,7 @@ class ComparisonTest(unittest.TestCase):
             self.assertIn("Initial stops 1 | Raised stops 0 | Any stop hit 50.0%", out.getvalue())
             self.assertIn("No-trade days 1", out.getvalue())
             self.assertIn("Losing stop exits 1 (50.0% of trades)", out.getvalue())
-            self.assertIn("Days with 5 trades 0/3", out.getvalue())
+            self.assertIn("Days with 10 trades 0/3", out.getvalue())
             manifest.write_text("\n".join(rows + [rows[1]]))
             with self.assertRaisesRegex(ValueError, "Duplicate session"):
                 compare(manifest)

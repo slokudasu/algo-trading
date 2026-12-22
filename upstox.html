@@ -191,11 +191,15 @@ body:not([data-live]) .report-controls{display:none}
 .alert-strip{width:min(1260px,96%);margin:0 auto 8px;padding:9px 12px;background:#e9eff9;border-radius:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .alert-strip[data-kind=watch]{background:#fff0c4;color:#794300}
 .alert-strip[data-kind=entry],.mini .badge.confirmed{background:#087443;color:white;font-weight:700}
-.windows .filled.confirmed,.hits .signal-grid tr.confirmed>*:nth-child(n){background:#bbf7d0;color:#064e32;border-color:#16a34a}
+.windows .filled.confirmed{background:#bbf7d0;color:#064e32;border-color:#16a34a}
 .windows .filled.confirmed b{color:#064e32}
 .signal-content:has(.badge.confirmed){background:#dcfce7;border:1px solid #16a34a;border-radius:8px;padding:8px}
 #alert-message{flex:1 1 250px}
-.alert-strip input{padding:6px 10px;border:1px solid #b5c3d9;border-radius:6px;background:white;cursor:pointer}
+.report-actions{display:flex;gap:5px;align-items:center}
+.report-actions button{height:30px;padding:0 9px;gap:5px;border-radius:7px;justify-content:center;font-size:12px}
+.report-actions #sound-test{width:32px;padding:0}
+.report-actions svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.report-actions button:focus-visible{outline:2px solid white;outline-offset:2px}
 body:not([data-live]) .alert-strip{display:none}
 #breakdown-time{display:block;width:min(1260px,96%);margin:0 auto 5px;color:var(--muted);font-size:12px;text-align:right}
 body:not([data-live]) #breakdown-time{display:none}
@@ -237,8 +241,8 @@ article .row span{border-radius:6px;padding:4px 9px;color:#b3132b;background:#ff
 .chain-scroll thead th{background:#e4ebfc;color:#203d86;font-weight:700}
 .chain-scroll thead th:first-child{background:#cef5eb;color:#00604f}
 .chain-scroll thead th:last-child{background:#ffe0ea;color:#a51950}
-.chain-scroll tbody tr:not(.atm) th{background:#f1f5fe;color:#294a89}
-.chain-scroll tbody tr:not(.atm):hover>*{background:#e0ebff}
+
+
 .chain-scroll .atm{background:#244fce;color:white}
 .chain-scroll .atm th{box-shadow:none}
 .chain-scroll .atm td{color:white;background:transparent}
@@ -304,6 +308,82 @@ article h1:before,.chain summary:before{content:"";width:4px;height:1em;border-r
 .options[open] summary:after{content:"\2212"}
 .chart .tick{font-size:16px}
 @media(max-width:960px){.chart .minor{display:none}.chart .tick{font-size:22px}}
+details.chain{background:#08090b;color:#f4f5f7;border:1px solid #25272b;padding:0;overflow:hidden;color-scheme:dark}
+details.chain summary{padding:14px 12px;color:inherit;font-size:15px}
+details.chain summary:before{display:none}
+details.chain summary:after,details.chain .nearest{color:#adb0b8}
+.chain .nearest b:first-child,.chain .down{color:#ff785c}
+.chain .nearest b:last-child,.chain .up,.chain .profit{color:#21c59b}
+.chain .chain-scroll{max-height:clamp(365px,80dvh,760px);scrollbar-width:thin}
+.chain .chain-scroll table{margin:0;table-layout:fixed;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
+.chain .chain-scroll table tr,.chain .chain-scroll table tr>*{background:#08090b;color:#edeef0;border:0;box-shadow:none;text-align:center;font:500 clamp(12px,1.1vw,15px)/1.3 system-ui;padding:10px 2px}
+.chain .chain-scroll table tr>:first-child{text-align:left;padding-left:10px}
+.chain .chain-scroll table tr>:last-child{text-align:right;padding-right:10px}
+.chain .chain-scroll table thead tr th{color:#aaaeb6;border-bottom:1px solid #292b31;font-size:12px}
+.chain .chain-scroll table thead tr th.expiry{color:white;font-size:13px}
+.chain .chain-scroll table tbody tr:hover>*{background:#14171b}
+.chain .nearest:before{display:none}
+.chain small{background:none;border:0;padding:0;letter-spacing:0;font-weight:400;display:block;color:#a7abb1;font-size:11px;margin-top:3px}
+.chain .atm th span{background:#382514;color:#ffb240;padding:2px 5px;border-radius:4px}
+.chain .oi{display:flex;height:2px;position:relative;margin-top:9px}
+.chain .oi i{position:absolute;height:100%;right:51%;background:#ff6949}
+.chain .oi i+i{left:51%;background:#08b58a}
+.chain .chain-scroll table tr.spot-line td{padding:0;text-align:center;background:linear-gradient(#eee,#eee) center/100% 2px no-repeat}
+.chain .spot-line span{display:inline-block;border-radius:20px;padding:2px 16px;background:#f3f4f6;color:#111319;font:650 12px/1.4 system-ui;white-space:pre}
+.desk{width:min(1260px,96%);margin:auto;display:grid;grid-template-columns:minmax(0,1fr) clamp(310px,33vw,430px);column-gap:14px;align-items:start;grid-template-rows:auto auto 1fr}
+.desk main{display:contents}
+.desk .bar,.desk .overview,.desk article{grid-column:1;min-width:0}
+.desk .bar,.overview .alert-strip,.overview .windows,.overview .hits,.overview #breakdown-time,.overview #report-status{width:100%}
+.desk aside{grid-column:2;grid-row:1/4;margin-top:10px;position:sticky;top:10px}
+.desk .chain-scroll{max-height:calc(100dvh - 150px)}
+@media(max-width:960px){
+ .desk{column-gap:8px}
+ .overview .windows{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:700px){
+ .desk{width:calc(100% - 20px);grid-template-columns:minmax(0,1fr)}
+ .desk aside{grid-column:1;grid-row:2;position:static;margin:0 0 8px}
+ .desk .chain-scroll{max-height:65dvh}
+ .overview .windows{grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+.trade-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 0 4px;font-size:13px}
+.trade-heading a{padding:5px 10px;background:#e1ebff;color:#1747ad;border-radius:6px;font-weight:600;white-space:nowrap}
+body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-grid,#live-hits:not(:empty)+.no-entries{display:none}
+.no-entries{background:white;border:1px solid var(--line);padding:12px;text-align:center;color:var(--muted);border-radius:8px;margin-bottom:8px}
+#live-hits .hits{display:flex;flex-direction:column;min-width:0}
+#live-hits .signal-list{order:-1;margin-bottom:6px;min-width:0}
+#live-hits .signal-grid{margin:0;border:0}
+#live-hits .signal-grid tr>*:nth-child(n){padding:6px 4px;font-size:11px}
+.risk-strip{display:grid;grid-template-columns:repeat(4,1fr);padding:7px 0;margin:0 0 6px;border-radius:9px;background:#122642;color:#bccfe8;font-size:11px;font-weight:600}
+.risk-strip div{padding:0 10px;border-left:1px solid #38506e}
+.risk-strip div:first-child{border:0}
+.risk-strip b{display:block;font-size:14px;font-weight:750;color:#fff;font-variant-numeric:tabular-nums}
+.risk-strip div:nth-child(even) b{color:#7ce6c0}
+.desk .bar{padding:6px 0;gap:5px}
+.desk .alert-strip{padding:5px 8px;gap:5px;margin-bottom:5px}
+.desk .windows{gap:4px;margin-bottom:4px}
+.desk .windows li{padding:4px 6px;font-size:12px}
+.desk .trade-heading{margin:5px 0 3px}
+.desk article{padding:8px 10px;border-radius:10px}
+.options h1{font-size:18px;font-weight:800;letter-spacing:-.35px}
+.options .mini{margin:3px 0;gap:4px 8px}
+.options .metrics{margin:5px 0;gap:4px;align-items:stretch}
+.options .metrics>div{font-size:12px;font-weight:800;padding:6px 7px;color:#21324b;border:1px solid #1429480d}
+.options .metrics b{font-size:clamp(15px,1.25vw,19px);font-weight:800;line-height:1.3;font-variant-numeric:tabular-nums}
+.options .metrics span{font-size:11px;font-weight:500;color:#52637b}
+.options .caption{margin-top:4px}
+@media(max-width:960px){
+ .risk-strip{grid-template-columns:repeat(2,1fr);row-gap:5px}
+ .risk-strip div:nth-child(3){border:0}
+ .options .metrics>div{padding:5px}
+}
+.signal-grid .trade-target{--fill:#d1fae5;--text:#065f46;--accent:#059669}
+.signal-grid .trade-stop{--fill:#fee2e2;--text:#991b1b;--accent:#dc2626}
+.signal-grid .trade-partial{--fill:#fef3b5;--text:#744200;--accent:#eab308}
+.signal-grid .trade-open{--fill:#e0efff;--text:#17428a;--accent:#2563eb}
+.hits .signal-grid tbody tr[class] td:nth-child(n){background:var(--fill);color:var(--text);border-bottom:2px solid white}
+.hits .signal-grid tbody td:first-child{box-shadow:inset 3px 0 var(--accent)}
+.hits .signal-grid tbody td:nth-last-child(3),.hits .signal-grid tbody td:last-child{font-weight:750}
 </style></head>
 <body data-live>
 <div id="stale" role="alert" hidden>Update failed. Displayed signals may be stale. Retrying automatically.</div>
@@ -312,18 +392,29 @@ article h1:before,.chain summary:before{content:"";width:4px;height:1em;border-r
 <small id="power-status" title="While the server runs, the display can turn off. Manual sleep suspends monitoring.">@POWER_STATUS</small>
 <div class="report-controls"><label for="report-date">SL / TR</label>
 <input id="report-date" type="date" value="@DAY" max="@DAY">
-<input type="button" id="live-report" value="Live"></div></div></nav></header>
+<div class="report-actions">
+<button type="button" id="live-report" title="Return to live signals">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>Live</button>
+<button type="button" id="sound-test" aria-label="Test sound" title="Test sound (@SOUND)">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4.5 4.5 0 0 1 0 6M19 5.5a9 9 0 0 1 0 13"/></svg></button>
+</div></div></div></nav></header>
+<div class="desk">
 <div class="bar"><div class="switch" aria-label="Select index">@BUTTONS</div><div class="total">@TOTAL</div></div>
+<div class="overview">
+<div class="risk-strip" @PLAN aria-label="Paper trade plan">
+<div>Risk / trade<b>₹500</b></div><div>Net target / trade<b>₹700–₹1,000</b></div>
+<div>Daily loss budget<b>₹5,000</b></div><div>10 target exits<b>₹7,000–₹10,000</b></div>
+</div>
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
 <strong id="alert-message" role="status">@ALERTS</strong>
-<span>1 low chime for setup / 2 rising chimes for paper entry</span>
-<strong id="sound-status">Sound: @SOUND</strong>
-<input type="button" id="sound-test" value="Test sound" title="Preview setup, then paper entry">
 </div>
-<ol class="windows" aria-label="Five paper signal windows in IST">@WINDOWS</ol>
+<ol class="windows" aria-label="Ten paper signal windows in IST">@WINDOWS</ol>
+<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link">Test data</a><a href="/" class="return-link">Back to live</a></div>
 <time id="breakdown-time" @BREAKDOWN_HIDDEN>Breakdown snapshot @TIME</time>
 <div id="report-status" role="status" hidden></div>
 <div id="live-hits">@HITS</div>
+<div class="no-entries">No entries to display</div>
+</div>
 
 <!-- panel -->
 <main id="@NAME" @HIDDEN>
@@ -331,15 +422,16 @@ article h1:before,.chain summary:before{content:"";width:4px;height:1em;border-r
 <div class="signal-content">@SIGNAL</div>
 <div class="chart-content">@CHART</div>
 </details></article>
-<aside><details class="chain" open><summary>Option chain<span class="nearest">ATM highlighted | &#8593; Above 5m sampled high</span></summary>
-<div class="chain-scroll"><table><thead><tr><th>Call ₹</th><th>Strike</th><th>Put ₹</th></tr></thead><tbody>@CHAIN</tbody></table></div>
+<aside><details class="chain" open><summary>@NAME option chain<span class="nearest">Open interest · <b>Call</b> / <b>Put</b></span></summary>
+<div class="chain-scroll"><table><thead><tr><th>Call Price</th><th class="expiry" title="Strike · Expiry">@EXPIRY</th><th>Put Price</th></tr></thead><tbody>@CHAIN</tbody></table></div>
 </details>
 </aside>
 </main>
 <!-- panel -->
-<footer><details><summary>Risk limits · ₹10,000 capital · ₹2,000 daily budget</summary>
+</div>
+<footer><details><summary>Risk limits · ₹10,000 capital · ₹@BUDGET daily budget</summary>
 <p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring after the window filled. The breakout candle start determines the window.</p>
-<p>Scan 09:15–15:20 IST. One lot at a time, up to five setups across both indices. @RISK Retest pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
+<p>Monitor from 09:00 IST. Build the opening range from 09:15 to 09:30. Entries only after confirmation through 15:20 IST. One lot at a time, up to ten setups across both indices. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. Retest pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
 Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
 Experimental paper trades · Win probability unknown · Checks for updates every 5 seconds. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
 <script>
@@ -357,7 +449,7 @@ const narrow = matchMedia('(max-width:700px)');
 function sizeChains() {
     for (const chain of document.querySelectorAll('.chain')) {
         const key = 'chain-' + chain.closest('main').id + '-' + narrow.matches;
-        let open = !narrow.matches;
+        let open = true;
         try { open = (sessionStorage.getItem(key) ?? String(open)) === 'true'; } catch {}
         chain.open = open;
         chain.ontoggle = () => {
@@ -367,7 +459,7 @@ function sizeChains() {
 }
 sizeChains();
 function centerStrike(chain) {
-    const row = chain.querySelector('.atm');
+    const row = chain.querySelector('.spot-line');
     const box = chain.querySelector('.chain-scroll');
     if (row && box && box.clientHeight && chain.open && !chain.dataset.centered) {
         box.scrollTop = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - box.clientHeight/2;
@@ -473,14 +565,14 @@ async function refreshReport(changed = false) {
         if (request === reportRequest) loadingReport = false;
     }
 }
-const soundStatus = document.getElementById('sound-status');
-document.getElementById('sound-test').onclick = async () => {
+const soundButton = document.getElementById('sound-test');
+soundButton.onclick = async () => {
     try {
         const response = await fetch('/api/sound/test', {method:'POST'});
         if (!response.ok) throw new Error();
-        soundStatus.textContent = 'Sound: ' + await response.json();
+        soundButton.title = 'Test sound (' + await response.json() + ')';
     } catch {
-        soundStatus.textContent = 'Sound test failed';
+        soundButton.title = 'Sound test failed';
     }
 };
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -498,7 +590,7 @@ function updatePrice(label, price) {
     ], {duration:950, easing:'ease-out'});
 }
 function applySnapshot(data) {
-    soundStatus.textContent = 'Sound: ' + data.sound;
+    soundButton.title = 'Test sound (' + data.sound + ')';
     const message = data.alerts.map(e => e.text).join(' / ') || 'No active paper setup';
     const indicator = document.getElementById('alert-message');
     if (indicator.textContent !== message) {
@@ -535,6 +627,7 @@ function applySnapshot(data) {
         panel.querySelector('article .row span').textContent = 'Expiry ' + item.expiry;
         updateFragment(panel.querySelector('.signal-content'), item.signal);
         updateFragment(panel.querySelector('.chart-content'), item.chart);
+        panel.querySelector('.chain .expiry').textContent = item.expiry;
         updateFragment(panel.querySelector('.chain tbody'), item.chain);
     }
 }

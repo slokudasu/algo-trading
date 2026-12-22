@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from paper_history import save_json
 from market_flow import imbalance
+from nifty import DAILY_LOSS_LIMIT
 
 MINUTE = timedelta(minutes=1)
 
@@ -48,7 +49,7 @@ class StrikeScan:
 
     def record(self, name, expiry, opening_strike, inputs, rows, contracts, observed, fees, slip):
         self.sources[name] = expiry, opening_strike, inputs
-        picks = eligible_quotes(rows, contracts, fees, slip, 2000)
+        picks = eligible_quotes(rows, contracts, fees, slip, DAILY_LOSS_LIMIT)
         self.folder.mkdir(parents=True, exist_ok=True)
         keys = {(float(c["strike_price"]),c["instrument_type"]): c["instrument_key"] for c in contracts}
         feed = getattr(self.market, "flow", None)
