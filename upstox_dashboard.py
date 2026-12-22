@@ -14,12 +14,14 @@ import os
 import ssl
 import sys
 import time
+import threading
+from functools import lru_cache
 import webbrowser
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPSConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -300,6 +302,10 @@ class Market:
 
     def last_session(self, key, day):
         """Bars of the most recent session on or before the day, within a week."""
+        now = datetime.now(IST)
+        # Before the session, avoid two empty intraday/history requests per symbol.
+        if day == now.date() and (now.hour, now.minute) < MONITOR_START:
+            day -= timedelta(days=1)
         for back in range(7):
             stamp = day - timedelta(days=back)
             bars = self.candles(key, stamp, historical=stamp != datetime.now(IST).date())
@@ -1095,12 +1101,57 @@ def prevent_idle_sleep(set_state=None):
             set_state(continuous | previous)
 
 
+class SnapshotCache:
+    """Publish complete snapshots atomically. Only one worker owns the market feed."""
+    def __init__(self, build):
+        self.build = build
+        self.lock = threading.Lock()
+        self.current = None
+        self.refresh = 0
+        self.running = self.failed = False
+
+    def get(self):
+        with self.lock:
+            now = time.monotonic()
+            if not self.running and now >= self.refresh:
+                self.running = True
+                threading.Thread(target=self._update, args=(now,), daemon=True).start()
+            stale = self.failed or bool(self.current and now - self.current[0] >= 15)
+            return self.current, stale
+
+    def _update(self, started):
+        try:
+            result = self.build()
+        except Exception as exc:
+            print(f"Dashboard refresh failed ({type(exc).__name__}), retrying.", file=sys.stderr, flush=True)
+            with self.lock:
+                self.refresh = time.monotonic() + 4
+                self.failed = True
+                self.running = False
+            return
+        with self.lock:
+            self.current = started, result
+            self.refresh = max(started + 4.5, time.monotonic() + .25)
+            self.running = self.failed = False
+
+
+def loading_snapshot(now):
+    return dict(feed="paper", day=now.date().isoformat(), time=now.strftime("%H:%M:%S IST"),
+                total="Loading market data...", journal="", windows=render_windows({}, now),
+                alerts=[], available=False, hits="", loading=True,
+                indices={name: dict(price="...", expiry="...", signal="<h2>Loading quotes...</h2>",
+                                    chain="", chart="") for name in INDICES})
+
+
 def serve(market, args, journal=None):
     sound = SoundAlerts()
 
-    class Monitor(HTTPServer):
+    @lru_cache(maxsize=1)
+    def demo_page():
+        return preview(40, .05, minutes=152, paper_plan=True).encode()
+
+    class Monitor(ThreadingHTTPServer):
         def update_snapshot(self):
-            started = time.monotonic()
             now = datetime.now(IST)
             if market.flow and (market.flow.day != now.date() or (now.hour,now.minute) >= (15,30)):
                 market.flow.stop.set()
@@ -1118,32 +1169,30 @@ def serve(market, args, journal=None):
                             folder, name, observed, market.index_quotes.get(index))
                     except (OSError, ValueError, TypeError, AttributeError):
                         print(f"{name} pre-open samples unavailable", file=sys.stderr)
-            self.data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
-                                      confirmed=args.confirmed, filtered=not args.confirmed,
-                                      index_closes=closes, auction_bars=auction_bars)
-            if journal is not None and not self.data["available"]:
+            data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
+                                 confirmed=args.confirmed, filtered=not args.confirmed,
+                                 index_closes=closes, auction_bars=auction_bars)
+            if journal is not None and not data["available"]:
                 try:
                     saved = daily_breakdown(journal, now.date())
                     if saved["html"]:
-                        self.data["hits"] = saved["html"].replace(
+                        data["hits"] = saved["html"].replace(
                             '<p class="hit-notice">', '<p class="hit-notice">Last saved MySQL breakdown. Live data unavailable.', 1)
-                        self.data["available"] = True
+                        data["available"] = True
                 except (JournalError, ValueError, TypeError, KeyError):
-                    self.data["journal"] = "MySQL read failed"
-            self.data["power"] = self.power_status
-            sound.update(self.data["day"], self.data["alerts"])
-            self.refresh = max(started + 4.5, time.monotonic() + .25)
+                    data["journal"] = "MySQL read failed"
+            data["power"] = self.power_status
+            sound.update(data["day"], data["alerts"])
+            data["sound"] = sound.status()
+            payload = json.dumps(data, ensure_ascii=False).encode()
+            page = render_page(data, args.fees, args.slip).encode()
+            return {"/": (page, gzip.compress(page, compresslevel=1)),
+                    "/api/dashboard": (payload, gzip.compress(payload, compresslevel=1))}
 
         def service_actions(self):
             now = datetime.now(IST)
-            if (now.weekday() < 5 and MONITOR_START <= (now.hour, now.minute) <= (15, 35)
-                    and time.monotonic() >= self.refresh):
-                try:
-                    self.update_snapshot()
-                except (DataError, OSError, HTTPException, ValueError, KeyError, TypeError, IndexError, OverflowError):
-                    print("Background snapshot failed, retrying.", file=sys.stderr, flush=True)
-                    self.refresh = time.monotonic() + 4
-                    self.data = None
+            if now.weekday() < 5 and MONITOR_START <= (now.hour, now.minute) <= (15, 35):
+                self.snapshots.get()
 
     class Page(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -1160,9 +1209,7 @@ def serve(market, args, journal=None):
                 self.send_error(404)
                 return
             if self.path == "/demo":
-                # Two entries, one still open. Never write the sample to the journal.
-                page = preview(40, .05, minutes=152, paper_plan=True)
-                self.send_body(page.encode(), "text/html")
+                self.send_body(demo_page(), "text/html")
                 return
             if self.path.startswith("/api/breakdown/"):
                 try:
@@ -1184,29 +1231,30 @@ def serve(market, args, journal=None):
             if self.path not in ("/", "/api/dashboard"):
                 self.send_error(404)
                 return
-            if time.monotonic() >= self.server.refresh:
-                try:
-                    self.server.update_snapshot()
-                except (DataError, OSError, HTTPException, ValueError, KeyError, TypeError, IndexError, OverflowError):
-                    self.send_error(503, "Dashboard unavailable")
-                    return
-            if self.server.data is None:
-                self.send_error(503)
+            current, stale = self.server.snapshots.get()
+            api = self.path == "/api/dashboard"
+            content_type = "application/json" if api else "text/html"
+            if current is None:
+                data = loading_snapshot(datetime.now(IST))
+                body = json.dumps(data).encode() if api else render_page(data, args.fees, args.slip).encode()
+                self.send_body(body, content_type, stale=stale)
                 return
-            self.server.data["sound"] = sound.status()
-            if self.path == "/api/dashboard":
-                body = json.dumps(self.server.data, ensure_ascii=False).encode()
-                content_type = "application/json"
-            else:
-                body = render_page(self.server.data, args.fees, args.slip).encode()
-                content_type = "text/html"
-            self.send_body(body, content_type)
+            started, responses = current
+            body, compressed = responses[self.path]
+            if stale and not api:
+                body = body.replace(b'id="stale" role="alert" hidden', b'id="stale" role="alert"')
+                compressed = None
+            self.send_body(body, content_type, compressed, stale, started)
 
-        def send_body(self, body, content_type):
+        def send_body(self, body, content_type, encoded=None, stale=False, started=None):
             compressed = "gzip" in [v.strip() for v in self.headers.get("Accept-Encoding", "").split(",")]
             if compressed:
-                body = gzip.compress(body, compresslevel=1)
+                body = encoded or gzip.compress(body, compresslevel=1)
             self.send_response(200)
+            if stale:
+                self.send_header("X-Snapshot-Stale", "1")
+            if started is not None:
+                self.send_header("X-Snapshot-Age", str(int(time.monotonic() - started)))
             if compressed:
                 self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Type", content_type + "; charset=utf-8")
@@ -1215,7 +1263,10 @@ def serve(market, args, journal=None):
             self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; "
                              f"script-src 'sha256-{SCRIPT_HASH}'; frame-ancestors 'none'")
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except ConnectionError:
+                pass  # Browser navigated away during a refresh.
 
         def log_message(self, *args):
             pass
@@ -1224,7 +1275,8 @@ def serve(market, args, journal=None):
         server.power_status = "Idle sleep blocked" if awake else "Idle sleep protection unavailable"
         print(server.power_status, flush=True)
         address = f"127.0.0.1:{server.server_port}"
-        server.refresh = 0
+        server.snapshots = SnapshotCache(server.update_snapshot)
+        server.snapshots.get()
         print(f"Open http://{address}/  |  Ctrl+C stops the monitor.", flush=True)
         if not args.no_browser:
             webbrowser.open(f"http://{address}/")

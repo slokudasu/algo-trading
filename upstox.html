@@ -384,9 +384,10 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 .hits .signal-grid tbody tr[class] td:nth-child(n){background:var(--fill);color:var(--text);border-bottom:2px solid white}
 .hits .signal-grid tbody td:first-child{box-shadow:inset 3px 0 var(--accent)}
 .hits .signal-grid tbody td:nth-last-child(3),.hits .signal-grid tbody td:last-child{font-weight:750}
+#stale{padding:7px;text-align:center;color:#7a3005;background:#ffebc1;font-weight:700}
 </style></head>
 <body data-live>
-<div id="stale" role="alert" hidden>Update failed. Displayed signals may be stale. Retrying automatically.</div>
+<div id="stale" role="alert" hidden>Market data delayed. Displayed signals may be stale. Retrying automatically.</div>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
 <div class="info"><small>READ ONLY · PAPER SIGNALS</small><time>Requested @TIME</time><small id="journal">@JOURNAL</small>
 <small id="power-status" title="While the server runs, the display can turn off. Manual sleep suspends monitoring.">@POWER_STATUS</small>
@@ -642,26 +643,34 @@ function applySnapshot(data) {
         updateFragment(panel.querySelector('.chart-content'), item.chart);
         panel.querySelector('.chain .expiry').textContent = item.expiry;
         updateFragment(panel.querySelector('.chain tbody'), item.chain);
+        if (!panel.hidden) centerStrike(panel.querySelector('.chain'));
     }
 }
 let updating = false;
+let pollTimer;
 async function poll() {
-    if (updating) return;
+    clearTimeout(pollTimer);
+    if (updating || document.hidden) return;
     updating = true;
+    let delay = 5000;
     const warning = document.getElementById('stale');
     try {
         const response = await fetch('/api/dashboard', {cache: 'no-store'});
         if (!response.ok) throw new Error('Update failed');
-        applySnapshot(await response.json());
-        warning.hidden = true;
+        const data = await response.json();
+        if (!data.loading) applySnapshot(data);
+        warning.hidden = response.headers.get('X-Snapshot-Stale') !== '1';
+        if (data.loading) delay = 1000;
     } catch {
         warning.hidden = false;
     } finally {
         updating = false;
+        pollTimer = setTimeout(poll, delay);
     }
 }
 if (document.body.hasAttribute('data-live') && location.protocol === 'http:') {
-    setInterval(poll, 5000);
+    pollTimer = setTimeout(poll, totals.textContent.includes('Loading market data') ? 500 : 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 }
 </script>
 </body></html>
