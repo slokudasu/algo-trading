@@ -5,7 +5,81 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from nifty import Session
+from nifty import IST, Session
+
+MINI_SCHEMA = """CREATE TABLE IF NOT EXISTS crude_mini_paper_trades (
+    trade_date DATE NOT NULL,
+    signal_no TINYINT UNSIGNED NOT NULL,
+    instrument_key VARCHAR(64) NOT NULL,
+    side ENUM('CE','PE') NOT NULL,
+    strike DECIMAL(14,4) NOT NULL,
+    lot_size INT UNSIGNED NOT NULL,
+    setup VARCHAR(32) NOT NULL,
+    lookback_minutes SMALLINT UNSIGNED NOT NULL,
+    entry_time DATETIME(6) NOT NULL,
+    entry_price DECIMAL(14,4) NOT NULL,
+    initial_sl DECIMAL(14,4) NOT NULL,
+    active_sl DECIMAL(14,4) NOT NULL,
+    target DECIMAL(14,4) NOT NULL,
+    fees DECIMAL(14,4) NOT NULL,
+    slippage DECIMAL(14,4) NOT NULL,
+    exit_time DATETIME(6),
+    exit_price DECIMAL(14,4),
+    exit_reason VARCHAR(32),
+    net_inr DECIMAL(14,2),
+    PRIMARY KEY (trade_date, signal_no)
+) ENGINE=InnoDB"""
+
+MINI_INSERT = """INSERT INTO crude_mini_paper_trades
+    (trade_date, signal_no, instrument_key, side, strike, lot_size, setup, lookback_minutes,
+     entry_time, entry_price, initial_sl, active_sl, target, fees, slippage,
+     exit_time, exit_price, exit_reason, net_inr)
+    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+    ON DUPLICATE KEY UPDATE
+    active_sl=IF(exit_time IS NULL, VALUES(active_sl), active_sl),
+    exit_price=IFNULL(exit_price, VALUES(exit_price)),
+    exit_reason=IFNULL(exit_reason, VALUES(exit_reason)),
+    net_inr=IFNULL(net_inr, VALUES(net_inr)),
+    exit_time=IFNULL(exit_time, VALUES(exit_time))"""
+
+
+def mini_row(t):
+    def local(stamp):
+        return datetime.fromisoformat(stamp).astimezone(IST).replace(tzinfo=None)
+    entry = local(t["entry_bar"])
+    return (entry.date(), t["signal_no"], t["token"], t["side"], t["strike"], t["lot"],
+            t["setup"], t["lookback"], entry, t["entry"], t["stop"], t["active_stop"],
+            t["target"], t["fees"], t["slip"], local(t["exit_bar"]) if "exit_bar" in t else None,
+            t.get("exit"), t.get("reason"), t.get("net_inr"))
+
+
+class MiniArchive:
+    """Mirror the durable scanner files, including missed writes after downtime."""
+    def __init__(self, root, journal=None):
+        self.root = root
+        self.journal = journal
+        self.prepared = False
+        self.synced = {}
+        self.day = None
+
+    def sync(self, day):
+        if self.journal is None:
+            self.journal = _configured_journal()
+        if not self.prepared:
+            self.journal._run(lambda cur: cur.execute(MINI_SCHEMA))
+            self.prepared = True
+        filename = "crude-mini-paper.json"
+        paths = (self.root.glob("*/" + filename) if day != self.day else
+                 [self.root / day.isoformat() / filename])
+        for path in paths:
+            if not path.exists():
+                continue
+            trades = json.loads(path.read_text(encoding="utf8"))["trades"]
+            if trades and trades != self.synced.get(path):
+                rows = [mini_row(t) for t in trades]
+                self.journal._run(lambda cur: cur.executemany(MINI_INSERT, rows))
+                self.synced[path] = trades
+        self.day = day
 
 CONFIG = Path(__file__).with_name("mysql.local.json")
 # Local defaults so setup never prompts. MYSQL_DATABASE / MYSQL_USER /
@@ -229,10 +303,13 @@ class Journal:
 
 
 def local_journal(*, read_only=False):
-    return _connect_local(read_only)
+    journal = _configured_journal()
+    if not read_only:
+        journal.prepare()
+    return journal
 
 
-def _connect_local(read_only):
+def _configured_journal():
     settings = {}
     if CONFIG.exists():
         try:
@@ -251,7 +328,4 @@ def _connect_local(read_only):
                        ("password", os.getenv("MYSQL_PASSWORD"))):
         if value:
             config[key] = value
-    journal = Journal(config)
-    if not read_only:
-        journal.prepare()
-    return journal
+    return Journal(config)

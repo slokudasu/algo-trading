@@ -12,6 +12,7 @@ def compare(manifest, *, daily=False, scalps=False):
              "Risk controls only": {"momentum": False}, "Morning only": {"morning_only": True}, "Adaptive": {}}
     if daily:
         modes["Trend, volume and momentum"] = {"filtered": True}
+        modes["Rolling 5/10/15m"] = {"rolling": True}
         modes["Retest v2"] = {"enhanced": True}
         modes["Retest INR 500 SL / 700-1000 TR"] = {"enhanced": True, "rupee_exits": True}
         modes["Confirmed option breakout"] = {"confirmed": True}
@@ -51,6 +52,8 @@ def compare(manifest, *, daily=False, scalps=False):
                 if scalps:
                     raise ValueError(f"{day}: scalp replay requires paired quotes and prior closes")
                 print(f"{day}: incomplete paired quote or prior close data; Retest v2 unavailable")
+                modes.pop("Rolling 5/10/15m", None)
+                results.pop("Rolling 5/10/15m", None)
                 modes.pop("Retest v2", None)
                 results.pop("Retest v2", None)
                 modes.pop("Retest INR 500 SL / 700-1000 TR", None)

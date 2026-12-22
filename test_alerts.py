@@ -61,7 +61,8 @@ class AlertTests(TestCase):
         import io, wave
         from signal_alerts import bell
         with patch("signal_alerts.threading.Thread") as worker:
-            for kind, tones in (("watch", [523]), ("entry", [659, 784]), ("test", [523, 659, 784])):
+            for kind, tones in (("watch", [523]), ("entry", [659, 784]), ("danger", [988, 740, 494]),
+                                ("test", [523, 659, 784])):
                 audio.reset_mock()
                 SoundAlerts().play(kind)
                 worker.call_args.kwargs["target"]()
@@ -69,6 +70,21 @@ class AlertTests(TestCase):
                 for tone in tones:
                     with wave.open(io.BytesIO(bell(tone))) as wav:
                         self.assertEqual(wav.getnframes()/wav.getframerate(), 1.2)
+
+    def test_exit_warnings_once_per_reason_and_market(self):
+        for name in ("NIFTY", "SENSEX", "CRUDEOILM"):
+            trade = dict(signal_no=1, entry_bar=self.start, side="CE", entry=100, stop=90,
+                         active_stop=95, target=120)
+            sessions = {name: Session(trades=[trade])}
+            for mark, seconds, reason in [(97, 90, "stop"), (116, 120, "target"), (100, 570, "Timed")]:
+                trade["alert_price"] = mark
+                events = live_alerts(sessions, self.start+MINUTE*seconds/60)
+                self.assertIn(reason, events[0]["text"])
+                self.sound.update("today", events)
+                self.sound.update("today", events)
+            trade["exit"] = 100
+            self.assertEqual(live_alerts(sessions, self.start+10*MINUTE), [])
+        self.assertEqual([c.args[0] for c in self.sound.play.call_args_list], ["danger"]*9)
 
     def test_watch_has_retest_and_entry_has_prices(self):
         case = test_strategy.RetestTests()

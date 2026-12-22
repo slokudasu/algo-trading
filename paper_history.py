@@ -13,6 +13,17 @@ def save_json(path, data):
     temp.replace(path)
 
 
+def rolling_start(folder, now):
+    """Keep the first observed minute across restarts. Do not backfill a new strategy."""
+    path = folder / "rolling-start.json"
+    if path.exists():
+        return datetime.fromisoformat(json.loads(path.read_text(encoding="utf8")))
+    folder.mkdir(parents=True, exist_ok=True)
+    first = now.replace(second=0, microsecond=0)
+    save_json(path, first.isoformat())
+    return first
+
+
 def preopen_bars(folder, name, now, quote=None):
     """Keep timestamped feed samples separate from regular-session candles."""
     path = folder / f"{name}-preopen.json"

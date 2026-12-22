@@ -13,15 +13,26 @@ def loss_controls(streak, trade, *, count_timeouts=False):
     return streak, (30 if streak >= 2 else 5 if loss else 0)
 
 
-def assess(inputs, name, side, signal, boundary, lot, indicators, *, option=None):
-    spot, ce, pe, _ = inputs[name]
-    if option is None:
-        option = ce if side == "CE" else pe
+def swing_levels(history, sign):
+    """A swing must have two completed neighbours on each side and remain unbroken."""
+    values = [bar[1 if sign == 1 else 2] for bar in history]
+    for i in range(2, len(values)-2):
+        level = sign * values[i]
+        if (all(level > sign * x for x in values[i-2:i]) and
+                all(level >= sign * x for x in values[i+1:i+3]) and
+                not any(sign * bar[3] > level for bar in history[i+3:])):
+            yield values[i]
+
+
+def underlying_check(inputs, name, side, signal, setup=None):
+    """Run shared index checks once before fetching individual contracts."""
+    spot = inputs[name][0]
     sign = 1 if side == "CE" else -1
     bars = [spot[signal - k*MINUTE] for k in range(15, -1, -1)]
     price = bars[-1][3]
-    if any(sign * (price - bars[-1-k][3]) <= 0 for k in (1, 5, 15)):
-        return "1/5/15 minute trends disagree"
+    periods = (1, 5) if setup and setup.kind == "reversal" else (1, 5, 15)
+    if any(sign * (price - bars[-1-k][3]) <= 0 for k in periods):
+        return "1/5 minute reversal unconfirmed" if len(periods) == 2 else "1/5/15 minute trends disagree"
     for peer, (other, *_) in inputs.items():
         if peer != name and sign * (other[signal][3] - other[signal-5*MINUTE][3]) <= 0:
             return "other index does not confirm"
@@ -35,10 +46,25 @@ def assess(inputs, name, side, signal, boundary, lot, indicators, *, option=None
     typical = median(b[1]-b[2] for b in bars[:-1])
     # Opposing swing levels from the prior hour and the previous close.
     history = [spot[signal-k*MINUTE] for k in range(60, 0, -1) if signal-k*MINUTE in spot]
-    levels = [previous] + [b[1 if sign == 1 else 2] for b in history]
+    levels = [previous]
+    if setup:
+        levels.extend(swing_levels(history, sign))
+    else:
+        levels.extend(b[1 if sign == 1 else 2] for b in history)
     headroom = min((sign*(x-price) for x in levels if sign*(x-price) > 0), default=math.inf)
     if headroom < typical:
         return "near support or resistance"
+    return sign, bars, price, typical, headroom, gap
+
+
+def assess(inputs, name, side, signal, boundary, lot, indicators, *, option=None, setup=None, context=None):
+    if option is None:
+        option = inputs[name][1 if side == "CE" else 2]
+    if context is None:
+        context = underlying_check(inputs, name, side, signal, setup)
+    if isinstance(context, str):
+        return context
+    sign, bars, price, typical, headroom, gap = context
     bid, ask = getattr(option, "quotes", {}).get(signal, (0, 0))
     if not (0 < bid <= ask and math.isfinite(ask)) or (ask-bid)/bid > .01:
         return "missing or wide bid/ask spread"

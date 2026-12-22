@@ -13,6 +13,24 @@ except ImportError:
     winsound = None
 
 
+def exit_warning(trade, now):
+    elapsed = (now - trade["entry_bar"]).total_seconds()
+    remaining = trade.get("hold_seconds", 600) - elapsed
+    if elapsed < 0:
+        return
+    price = trade.get("alert_price")
+    if price and "stop" in trade and "target" in trade:
+        stop = trade.get("active_stop", trade["stop"])
+        target = trade["target"]
+        # Use the original risk distance even after a trailing stop moves.
+        if price <= stop + .2 * (trade["entry"] - trade["stop"]):
+            return "stop", f"Near active stop {stop:.2f}"
+        if price >= target - .2 * (target - trade["entry"]):
+            return "target", f"Near target {target:.2f}"
+    if 0 < remaining <= 30:
+        return "timeout", "Timed exit within 30 seconds"
+
+
 def live_alerts(sessions, now):
     events = []
     for name, session in sessions.items():
@@ -33,6 +51,11 @@ def live_alerts(sessions, now):
                 levels = f' | SL {trade["stop"]:.2f} | TR {trade["target"]:.2f}'
                 if trade.get("active_stop", trade["stop"]) > trade["stop"]:
                     levels += f' | Trailing SL {trade["active_stop"]:.2f}'
+            warning = exit_warning(trade, now)
+            if warning:
+                cause, message = warning
+                events.insert(0, dict(kind="danger", key=f"{stamp.isoformat()}-{name}-{side}-{cause}",
+                                      text=f"Exit warning | {name}{contract} {side} | {message}"))
             events.append(dict(kind="entry", key=f"{stamp.isoformat()}-{name}-{side}-entry",
                                fresh=0 <= (now-stamp).total_seconds() < 60,
                                text=f'Paper signal #{trade["signal_no"]} | {name}{contract} {side} | '
@@ -40,10 +63,11 @@ def live_alerts(sessions, now):
     return events
 
 
-PATTERNS = {"watch": (523,), "entry": (659, 784), "test": (523, 659, 784)}
+PATTERNS = {"watch": (523,), "entry": (659, 784), "danger": (988, 740, 494),
+            "test": (523, 659, 784)}
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=6)
 def bell(frequency):
     """Generate a 1.2-second bell with a gentle attack and fading harmonics."""
     rate = 22050
@@ -97,4 +121,5 @@ class SoundAlerts:
         fresh = [e for e in events if e["key"] not in self.seen and e.get("fresh", True)]
         self.seen.update(e["key"] for e in events)
         if winsound is not None and fresh:
-            self.play("entry" if any(e["kind"] == "entry" for e in fresh) else "watch")
+            kinds = {e["kind"] for e in fresh}
+            self.play(next(k for k in ("danger", "entry", "watch") if k in kinds))

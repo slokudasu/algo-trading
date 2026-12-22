@@ -190,6 +190,7 @@ body{overflow-wrap:anywhere}
 body:not([data-live]) .report-controls{display:none}
 .alert-strip{width:min(1260px,96%);margin:0 auto 8px;padding:9px 12px;background:#e9eff9;border-radius:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .alert-strip[data-kind=watch]{background:#fff0c4;color:#794300}
+.alert-strip[data-kind=danger],.exit-warning{background:#fee2e2;color:#991b1b;font-weight:700;padding:6px 10px;border-radius:6px}
 .alert-strip[data-kind=entry],.mini .badge.confirmed{background:#087443;color:white;font-weight:700}
 .windows .filled.confirmed{background:#bbf7d0;color:#064e32;border-color:#16a34a}
 .windows .filled.confirmed b{color:#064e32}
@@ -385,6 +386,47 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 .hits .signal-grid tbody td:first-child{box-shadow:inset 3px 0 var(--accent)}
 .hits .signal-grid tbody td:nth-last-child(3),.hits .signal-grid tbody td:last-child{font-weight:750}
 #stale{padding:7px;text-align:center;color:#7a3005;background:#ffebc1;font-weight:700}
+.desk.mini-market .overview,.mini-market .total,body:has(.mini-market) .report-controls,body:has(.mini-market) footer{display:none}
+.mini-market article{grid-row:2}
+#mini-paper{container-type:inline-size;width:100%;min-width:0;margin:8px 0;border:1px solid var(--line);border-radius:9px;padding:9px;font-variant-numeric:tabular-nums}
+#mini-paper .row{font-size:14px;font-weight:650}
+#mini-paper .row b{background:#eef4ff;color:#1646a1;padding:2px 8px;border-radius:12px}
+#mini-paper table{margin:0}
+#mini-paper :is(th,td){font-size:12px;text-align:right;padding:7px 5px;white-space:nowrap;vertical-align:middle}
+#mini-paper th{background:#f4f7fc;color:#415675;font-weight:600;white-space:normal}
+#mini-paper td{background:var(--fill);color:var(--text);border-bottom:2px solid white}
+#mini-paper td:first-child{box-shadow:inset 3px 0 var(--accent)}
+#mini-paper :is(th,td):is(:nth-child(-n+2),:nth-child(9),:nth-child(10)){text-align:center}
+#mini-paper :is(th,td):nth-child(3){text-align:left}
+#mini-paper td:is(:nth-child(10),:last-child){font-weight:700}
+#mini-paper td span{display:block;font-size:12px;font-weight:400;line-height:1.35}
+@container (min-width:681px) and (max-width:850px){
+ #mini-paper :is(th,td){padding:6px 3px;font-size:11px}
+}
+@container (max-width:680px){
+ #mini-paper :is(table,tbody){display:block}
+ #mini-paper thead{display:none}
+ #mini-paper tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:6px;background:var(--fill);border-left:3px solid var(--accent);border-radius:6px}
+ #mini-paper tbody tr td:nth-child(n){padding:5px 3px;text-align:center;box-shadow:none;border:0}
+ #mini-paper td:before{content:attr(data-label);display:block;white-space:normal;font-size:11px;font-weight:400}
+ #mini-paper tbody tr td:nth-child(3){grid-column:1/-1;grid-row:1;border-bottom:1px solid #ffffffab}
+ #mini-paper td:nth-child(3):before{display:none}
+ #mini-paper td:nth-child(10){grid-column:3;grid-row:2}
+ #mini-paper td:last-child{grid-column:span 2}
+}
+.mini-market .metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+.mini-market .metrics b{font-size:14px;overflow-wrap:normal}
+.mini-market .metrics>div:nth-child(2) b{font-size:12px}
+#mini-warning{color:#9c3b09;background:#fff0ce;padding:6px;font-weight:600}
+@media(max-width:1100px){
+ .desk .switch{width:100%;gap:4px}
+ .desk .switch button{flex:1;flex-direction:column;gap:2px;padding:5px 2px;font-size:12px;white-space:nowrap}
+ .desk .switch button strong{font-size:14px}
+ .mini-market .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .mini-market .metrics>div{display:block}
+}
+@media(max-width:700px){.mini-market article{grid-row:3}}
+@media(max-width:370px){.desk .switch button{font-size:10px}.desk .switch button strong{font-size:12px}}
 </style></head>
 <body data-live>
 <div id="stale" role="alert" hidden>Market data delayed. Displayed signals may be stale. Retrying automatically.</div>
@@ -400,7 +442,7 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4.5 4.5 0 0 1 0 6M19 5.5a9 9 0 0 1 0 13"/></svg></button>
 </div></div></div></nav></header>
 <div class="desk">
-<div class="bar"><div class="switch" aria-label="Select index">@BUTTONS</div><div class="total">@TOTAL</div></div>
+<div class="bar"><div class="switch" aria-label="Select market">@BUTTONS</div><div class="total">@TOTAL</div></div>
 <div class="overview">
 <div class="risk-strip" @PLAN aria-label="Paper trade plan">
 <div>Risk / trade<b>₹500</b></div><div>Net target / trade<b>₹700–₹1,000</b></div>
@@ -431,8 +473,8 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <!-- panel -->
 </div>
 <footer><details><summary>Risk limits · ₹10,000 capital · ₹@BUDGET daily budget</summary>
-<p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring after the window filled. The breakout candle start determines the window.</p>
-<p>Monitor from 09:00 IST. Build the opening range from 09:15 to 09:30. Entries require confirmation after 09:20 IST and end at 15:20 IST. One lot at a time, up to ten setups across both indices. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. Retest pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
+<p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring during open trades. The signal candle determines the window. The daily goal is ten qualifying entries across both indices. Multiple entries may occur in one window after earlier trades close and any cooldown ends. Cards show the latest entry and total count.</p>
+<p>Monitor from 09:00 IST. Use the first 15 candles for history, then recalculate 5, 10 and 15 minute highs and lows on every close. Strong moves can enter directly. Weaker breaks need a retest in the same window. Entries require confirmation after 09:20 IST and end at 15:26 IST. One lot at a time, up to ten setups across both indices. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. The scanner pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
 Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
 Experimental paper trades · Win probability unknown · Checks for updates every 5 seconds. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
 <script>
@@ -482,13 +524,60 @@ function centerStrike(chain) {
 }
 for (const chain of document.querySelectorAll('.chain')) chain.addEventListener('toggle', () => centerStrike(chain));
 narrow.addEventListener('change', sizeChains);
+const miniPanel = document.getElementById('CRUDEOILM');
+let miniTimer, miniRequest;
+async function updateMini() {
+    if (!miniPanel || document.hidden) return;
+    clearTimeout(miniTimer);
+    miniRequest?.abort();
+    const request = miniRequest = new AbortController();
+    const full = !miniPanel.hidden;
+    let delay = 5000;
+    const price = document.querySelector('[aria-controls="CRUDEOILM"] strong');
+    const warning = document.getElementById('mini-warning');
+    try {
+        const response = await fetch(full ? '/api/crude/chain' : '/api/crude',
+                                     {cache:'no-store', signal:request.signal});
+        if (!response.ok) throw new Error();
+        const item = await response.json();
+        if (request.signal.aborted) return;
+        warning.hidden = response.headers.get('X-Snapshot-Stale') !== '1';
+        if (item.loading) {
+            delay = warning.hidden ? 1000 : 5000;
+            if (!warning.hidden) price.textContent = '—';
+            return;
+        }
+        price.textContent = item.price;
+        if (!full) return;
+        miniPanel.querySelector('.row span').textContent = 'Expiry ' + item.expiry;
+        miniPanel.querySelector('.expiry').textContent = item.expiry;
+        updateFragment(document.getElementById('mini-paper'), item.paper);
+        updateFragment(miniPanel.querySelector('.signal-content'), item.signal);
+        updateFragment(miniPanel.querySelector('.chart-content'), item.chart);
+        updateFragment(miniPanel.querySelector('.chain tbody'), item.chain);
+        centerStrike(miniPanel.querySelector('.chain'));
+    } catch {
+        if (!request.signal.aborted) warning.hidden = false;
+    } finally {
+        if (!request.signal.aborted) miniTimer = setTimeout(updateMini, delay);
+    }
+}
+if (miniPanel) {
+    miniPanel.querySelector('.signal-content').insertAdjacentHTML('beforebegin',
+        '<section id="mini-paper" aria-live="polite"></section>');
+    miniPanel.querySelector('article').insertAdjacentHTML('afterbegin',
+        '<div id="mini-warning" role="status" hidden>MCX feed delayed or unavailable. Retrying…</div>');
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateMini(); });
+}
 function selectIndex(id) {
+    document.querySelector('.desk').classList.toggle('mini-market', id === 'CRUDEOILM');
     for (const button of buttons) {
         const panel = document.getElementById(button.getAttribute('aria-controls'));
         panel.hidden = panel.id !== id;
         if (!panel.hidden) centerStrike(panel.querySelector('.chain'));
         button.setAttribute('aria-pressed', String(!panel.hidden));
     }
+    if (miniPanel) updateMini();
 }
 function fromHash() {
     const id = location.hash.slice(1);
@@ -636,6 +725,7 @@ function applySnapshot(data) {
     for (const button of buttons) {
         const id = button.getAttribute('aria-controls');
         const panel = document.getElementById(id);
+        if (id === 'CRUDEOILM') continue;
         const item = data.indices[id];
         updatePrice(button.querySelector('strong'), item.price);
         panel.querySelector('article .row span').textContent = 'Expiry ' + item.expiry;
@@ -646,31 +736,31 @@ function applySnapshot(data) {
         if (!panel.hidden) centerStrike(panel.querySelector('.chain'));
     }
 }
-let updating = false;
-let pollTimer;
+let pendingPoll;
 async function poll() {
-    clearTimeout(pollTimer);
-    if (updating || document.hidden) return;
-    updating = true;
-    let delay = 5000;
     const warning = document.getElementById('stale');
+    if (pendingPoll) {
+        pendingPoll.abort();
+        warning.hidden = false;
+    }
+    const request = new AbortController();
+    pendingPoll = request;
     try {
-        const response = await fetch('/api/dashboard', {cache: 'no-store'});
+        const response = await fetch('/api/dashboard', {cache: 'no-store', signal: request.signal});
         if (!response.ok) throw new Error('Update failed');
         const data = await response.json();
+        if (request.signal.aborted) return;
         if (!data.loading) applySnapshot(data);
         warning.hidden = response.headers.get('X-Snapshot-Stale') !== '1';
-        if (data.loading) delay = 1000;
     } catch {
-        warning.hidden = false;
+        if (!request.signal.aborted) warning.hidden = false;
     } finally {
-        updating = false;
-        pollTimer = setTimeout(poll, delay);
+        if (pendingPoll === request) pendingPoll = null;
     }
 }
 if (document.body.hasAttribute('data-live') && location.protocol === 'http:') {
-    pollTimer = setTimeout(poll, totals.textContent.includes('Loading market data') ? 500 : 5000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    poll();
+    setInterval(poll, 5000);
 }
 </script>
 </body></html>

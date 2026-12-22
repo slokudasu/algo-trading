@@ -3,7 +3,8 @@ import argparse
 import json
 import math
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
-from strategy import assess, loss_controls
+from strategy import assess, loss_controls, underlying_check
+from rolling import scan_windows, levels
 from market_flow import flow_score, latest_sweep
 from statistics import median
 from dataclasses import dataclass, field
@@ -19,13 +20,14 @@ BREAKOUT_BUFFER = 0.10
 MIN_FIVE_MINUTE_MOVE = 5.0  # Index points, exclusive
 RISK_FRACTION = 0.025
 SESSION_MINUTES = 375  # 09:15 to 15:30 IST
-SCAN_END = SESSION_MINUTES - 10  # last entry at 15:20 IST
+SCAN_END = SESSION_MINUTES - 4  # last entry at 15:26 IST
 MORNING_END = 65  # 10:20 IST
 EARLY_RANGE_MINUTES = 5
 ENTRY_CUTOFF = (9, 20)  # No entry through the 09:20 IST minute.
 MAX_SETUPS = 10
-WINDOWS = tuple((i * SCAN_END // MAX_SETUPS, (i + 1) * SCAN_END // MAX_SETUPS)
-                for i in range(MAX_SETUPS))
+# Minute offsets from 09:15. Only the final window extends to the entry cutoff.
+WINDOW_EDGES = (0, 36, 73, 109, 146, 182, 219, 255, 292, 328, SCAN_END)
+WINDOWS = tuple(zip(WINDOW_EDGES, WINDOW_EDGES[1:]))
 
 
 @dataclass
@@ -38,6 +40,9 @@ class Session:
     watch: tuple = ()
     watch_note: str = ""
     watch_strike: float | None = None
+    ten_minute_breaks: list = field(default_factory=list)
+    option_checks: list = field(default_factory=list)
+    retest_notes: dict = field(default_factory=dict)
 
     @property
     def net(self):
@@ -185,20 +190,22 @@ def index_filter(spot, times, i, side):
     return None
 
 
-def entry_filter(spot, option, start, i, side, indicators=None):
+def entry_filter(spot, option, start, i, side, indicators=None, *, setup=None):
     """Return a rejection reason using only completed regular-session minutes."""
-    times = [start + k * MINUTE for k in range(i + 1)]
+    # A new move only needs the recent premium history for RSI and rolling VWAP.
+    times = [start + k * MINUTE for k in range(i-14 if setup else 0, i + 1)]
     volume = getattr(option, "volume", {})
     if any(t not in option or t not in volume for t in times):
         return "missing option volume or candles"
-    reason = index_filter(spot, times, i, side)
+    reason = None if setup else index_filter(spot, times, i, side)
     if reason:
         return reason
     bars = [option[t] for t in times]
     volumes = [volume[t] for t in times]
     if volumes[-1] <= 0 or volumes[-1] <= 1.25 * math.fsum(volumes[-6:-1]) / 5:
         return "weak option volume"
-    vwap = math.fsum(sum(b[1:4]) * v / 3 for b, v in zip(bars, volumes)) / math.fsum(volumes)
+    period = setup.period if setup else len(bars)
+    vwap = math.fsum(sum(b[1:4]) * v / 3 for b, v in zip(bars[-period:], volumes[-period:])) / math.fsum(volumes[-period:])
     if bars[-1][3] <= vwap:
         return "option below VWAP"
     moves = [b[3]-a[3] for a, b in zip(bars[-15:-1], bars[-14:])]
@@ -219,8 +226,14 @@ def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=None, *, a
                             rupee_exits=rupee_exits)["NIFTY"]
 
 
-def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3):
+def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False):
+    if independent_replay and (as_of is not None or not rolling):
+        raise ValueError("Independent strike comparisons require offline rolling replay")
     """With as_of, use only closed bars for signals and allow an unfinished trade."""
+    if rolling:
+        if fixed or scalp or morning_only:
+            raise ValueError("Rolling windows require full-day paper mode")
+        enhanced = rupee_exits = True
     if daily_loss is None:
         daily_loss = DAILY_LOSS_LIMIT if rupee_exits or scalp is not None else 2000
     if not all(math.isfinite(x) and x > 0 for x in (capital, daily_loss)):
@@ -234,7 +247,7 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         if scan or fixed or morning_only or as_of is not None:
             raise ValueError("Scalps require offline full-session replay")
         enhanced = guarded = rupee_exits = True
-    horizon = hold_minutes if scalp else 10
+    max_hold = hold_minutes if scalp else 10
     filtered = filtered or enhanced
     guarded = guarded and not fixed
     momentum = guarded and momentum
@@ -263,11 +276,12 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         return {name: Session(status=f"Building opening range until {start + opening_minutes*MINUTE:%H:%M} IST") for name in instruments}
     days = {name: Session() for name in instruments}
     ranges = {}
+    rolling_signals, watches = {}, {}
     for name, (spot, _, _, _) in instruments.items():
         opening = [bar(spot, i) for i in range(completed)]
         # Opening observations are informational. Compare each close with
         # previous candles only and reset at the final opening range.
-        if not morning_only:
+        if not morning_only and not rolling:
             early_high = max(b[1] for b in opening[:EARLY_RANGE_MINUTES])
             early_low = min(b[2] for b in opening[:EARLY_RANGE_MINUTES])
             previous = None
@@ -285,6 +299,11 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         high = max(b[1] for b in opening)
         low = min(b[2] for b in opening)
         ranges[name] = high, low, (high - low) * BREAKOUT_BUFFER
+        if rolling:
+            limit = scan_end if as_of is None else min(scan_end, (as_of-start)//MINUTE)
+            rolling_signals[name], watches[name] = scan_windows(
+                spot, start, WINDOWS, limit, days[name], active_from)
+            continue
         # Count market events independently of open trades and risk filters.
         # A sustained move counts once, even when it spans two time windows.
         ready = True
@@ -313,6 +332,7 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
 
     def evaluate(i, side, option, lot, cash, remaining, metadata):
         entry_time = start + (i + 1) * MINUTE
+        horizon = min(max_hold, SESSION_MINUTES - i - 1)
         if (entry_time.hour, entry_time.minute) <= ENTRY_CUTOFF:
             return dict(status="Skipped: entries locked through 09:20 IST", side=side,
                         net_inr=0, ending_inr=cash)
@@ -382,7 +402,9 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         for j in range(i + 1, i + 1 + horizon):
             if as_of is not None and as_of < start + (j + 1) * MINUTE:
                 # Intrabar highs and lows are provisional.
-                return dict(trade, status="Open simulation")
+                current = option.get(start + j * MINUTE) if as_of > start + j * MINUTE else None
+                return dict(trade, status="Open simulation", hold_seconds=horizon * 60,
+                            alert_price=current[3] if current else None)
             o, h, floor, close = bar(option, j)
             if enhanced:
                 # Do not include prices after an exit. On a touch bar only the
@@ -440,7 +462,7 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         else:
             j = i + 1 + horizon
             if j == SESSION_MINUTES:
-                # All ten bars have closed. No 15:30 opening tick is required.
+                # The last regular-session bar has closed. No 15:30 opening tick is required.
                 price, reason = bar(option, j-1)[3], "timeout"
             else:
                 if as_of is not None and start + j * MINUTE not in option and as_of < start + (j+1)*MINUTE:
@@ -464,6 +486,21 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                 high, low, buffer = ranges[name]
                 if i < resume:
                     day.status = f"Cooldown until {start + resume*MINUTE:%H:%M} IST"
+                elif rolling:
+                    day.watch_note = ""
+                    if i in watches[name] and watches[name][i].minute >= resume:
+                        event = watches[name][i]
+                        day.watch = event.side, start + (event.minute+1)*MINUTE
+                        if scan:
+                            day.watch_strike = scan.watch_strike(name, day.watch[1], event.side,
+                                min(capital + portfolio.net, daily_loss - portfolio.losses), fees, slip)
+                        day.watch_note = f"{event.period}m {event.side} break. Watching {event.level:,.2f} for a retest."
+                        day.status = "Waiting for momentum or a retest"
+                    else:
+                        history = [instruments[name][0].get(start+k*MINUTE) for k in range(i-15, i)]
+                        day.status = "Rolling high / low: " + " | ".join(
+                            f"{k}m {h:,.2f} / {l:,.2f}" for k,h,l in levels(history)
+                        ) if None not in history else "Waiting for complete index candles"
                 elif (name in pending and pending[name][2] == window and window not in used
                       and i - pending[name][0] <= 5):
                     first, side, _ = pending[name]
@@ -490,7 +527,8 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         for name, (spot, ce, pe, lot) in instruments.items():
             day = days[name]
             high, low, buffer = ranges[name]
-            close = bar(spot, i)[3]
+            if not rolling:
+                close = bar(spot, i)[3]
             if i < resume:
                 day.status = "Cooldown after losing stop"
                 continue
@@ -498,60 +536,78 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                 if window not in used:
                     candidates.extend(scalp_candidates(instruments, name, start, i, scalp, entry_filter))
                 continue
-            if low <= close <= high:
-                if name in pending:
-                    first, expected, slot = pending.pop(name)
-                    day.watch_note = f"{expected} setup cancelled. Index returned inside the opening range."
-                armed[name] = True
-                continue
-            side = breakout_side(close, high, low, buffer)
-            # Check both the original breakout and any retest before issuing alerts.
-            auction = getattr(spot, "preopen_range", None)
-            if enhanced and window == 0 and auction and side and (armed[name] or name in pending):
-                pre_low, pre_high = auction
-                if (side == "CE" and close <= pre_high) or (side == "PE" and close >= pre_low):
-                    pending.pop(name, None)
-                    armed[name] = False
-                    day.watch_note = f"{side} skipped. Pre-open range not cleared."
-                    day.skipped.append(dict(status="Skipped: pre-open range not cleared",
-                                            window=window, side=side, net_inr=0,
-                                            ending_inr=capital+portfolio.net))
+            setup = context = None
+            if rolling:
+                if i not in rolling_signals[name]:
                     continue
-            first = i
-            if name in pending:
-                first, expected, slot = pending[name]
-                if i-first > 5 or slot != window or (side and expected != side):
-                    pending.pop(name)
-                    day.watch_note = f"{expected} setup expired without a qualifying retest."
+                setup, reason = rolling_signals[name][i]
+                if setup.kind == "retest" and setup.minute < resume:
                     continue
-                if not side:
-                    continue
-                _, top, bottom, _ = bar(spot, i)
-                level = high+buffer if side == "CE" else low-buffer
-                if (bottom > level if side == "CE" else top < level):
-                    continue
-                pending.pop(name)
-                day.watch_note = ""
-                armed[name] = True
-            elif enhanced and armed[name] and side and window not in used:
-                pending[name] = i, side, window
-                armed[name] = False
-                continue
-            if not armed[name] or not side:
-                continue
-            armed[name] = False
-            if window in used:
-                continue
-            boundary = high+buffer if side == "CE" else low-buffer
-            if scan and filtered:
-                # Every strike must pass the same underlying trend test.
-                times = [start+k*MINUTE for k in range(i+1)]
-                reason = index_filter(spot, times, i, side)
+                side, boundary = setup.side, setup.level
+                if not reason:
+                    context = underlying_check(instruments, name, side, start+i*MINUTE, setup)
+                    if isinstance(context, str):
+                        reason = context
                 if reason:
-                    day.watch_note = f"{side} setup skipped. {reason}."
-                    day.skipped.append(dict(status="Skipped: " + reason, window=window,
-                                            side=side, net_inr=0, ending_inr=capital+portfolio.net))
+                    day.skipped.append(dict(window=window, side=side, status="Skipped: " + reason,
+                                            net_inr=0, ending_inr=capital+portfolio.net))
                     continue
+            else:
+                if low <= close <= high:
+                    if name in pending:
+                        first, expected, slot = pending.pop(name)
+                        day.watch_note = f"{expected} setup cancelled. Index returned inside the opening range."
+                    armed[name] = True
+                    continue
+                side = breakout_side(close, high, low, buffer)
+                # Check both the original breakout and any retest before issuing alerts.
+                auction = getattr(spot, "preopen_range", None)
+                if enhanced and window == 0 and auction and side and (armed[name] or name in pending):
+                    pre_low, pre_high = auction
+                    if (side == "CE" and close <= pre_high) or (side == "PE" and close >= pre_low):
+                        pending.pop(name, None)
+                        armed[name] = False
+                        day.watch_note = f"{side} skipped. Pre-open range not cleared."
+                        day.skipped.append(dict(status="Skipped: pre-open range not cleared",
+                                                window=window, side=side, net_inr=0,
+                                                ending_inr=capital+portfolio.net))
+                        continue
+                first = i
+                if name in pending:
+                    first, expected, slot = pending[name]
+                    if i-first > 5 or slot != window or (side and expected != side):
+                        pending.pop(name)
+                        day.watch_note = f"{expected} setup expired without a qualifying retest."
+                        continue
+                    if not side:
+                        continue
+                    _, top, bottom, _ = bar(spot, i)
+                    level = high+buffer if side == "CE" else low-buffer
+                    if (bottom > level if side == "CE" else top < level):
+                        continue
+                    pending.pop(name)
+                    day.watch_note = ""
+                    armed[name] = True
+                elif enhanced and armed[name] and side and window not in used:
+                    pending[name] = i, side, window
+                    armed[name] = False
+                    continue
+                if not armed[name] or not side:
+                    continue
+                armed[name] = False
+                if window in used:
+                    continue
+                boundary = high+buffer if side == "CE" else low-buffer
+                if scan and filtered:
+                    # Every strike must pass the same underlying trend test.
+                    times = [start+k*MINUTE for k in range(i+1)]
+                    reason = index_filter(spot, times, i, side)
+                    if reason:
+                        day.watch_note = f"{side} setup skipped. {reason}."
+                        day.skipped.append(dict(status="Skipped: " + reason, window=window,
+                                                side=side, net_inr=0, ending_inr=capital+portfolio.net))
+                        continue
+            day.option_checks.append((window, side))
             options = (scan.choices(name, start+i*MINUTE, side) if scan else
                        [(None, ce if side == "CE" else pe, lot)])
             reasons = []
@@ -559,10 +615,10 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                 metadata = {}
                 if filtered:
                     indicators = {}
-                    reason = entry_filter(spot, option, start, i, side, indicators)
+                    reason = entry_filter(spot, option, start, i, side, indicators, setup=setup)
                     if enhanced and not reason:
                         check = assess(instruments, name, side, start+i*MINUTE, boundary,
-                                       units, indicators, option=option)
+                                       units, indicators, option=option, setup=setup, context=context)
                         if isinstance(check, str):
                             reason = check
                         else:
@@ -582,11 +638,15 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                             continue
                         metadata.update(strategy_version="chain-flow-v1", flow=flow,
                                         liquidity_sweep=event, flow_score=points)
+                if setup:
+                    metadata.update(strategy_version="rolling-v1", setup=setup.kind,
+                                    lookback=setup.period, breakout_level=boundary,
+                                    entry_reason=f"{setup.period}m {setup.kind} at {boundary:,.2f}")
                 candidates.append((name, side, option, units, metadata))
             if not options or len(reasons) == len(options):
                 reason = reasons[0] if reasons else "no spread and premium match"
                 if enhanced:
-                    if any(r.startswith("Waiting") for r in reasons) and i-first < 5:
+                    if not rolling and any(r.startswith("Waiting") for r in reasons) and i-first < 5:
                         pending[name] = first, side, window
                     day.watch_note = f"{side} setup skipped. {reason}."
                 day.skipped.append(dict(status="Skipped: " + reason, window=window,
@@ -599,6 +659,12 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
             result = evaluate(i, side, option, lot, capital + portfolio.net,
                               daily_loss - portfolio.losses, metadata)
             result["window"] = window
+            if independent_replay:
+                # Overlapping alternatives each start with the original budget.
+                # They must never enter the live portfolio or consume its slots.
+                if "entry" in result:
+                    day.trades.append(result)
+                continue
             if "entry" in result:
                 if not morning_only:
                     used.add(window)

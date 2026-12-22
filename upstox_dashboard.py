@@ -2,6 +2,8 @@
 import argparse
 from contextlib import contextmanager
 import paper_history
+import crude_mini
+import mini_signals
 from strike_scan import StrikeScan
 from market_flow import LiveFlow, latest_sweep, sweep
 from signal_alerts import SoundAlerts, live_alerts
@@ -26,7 +28,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from dashboard import chart, demo, trailing_display
-from mysql_journal import JournalError, local_journal
+from mysql_journal import JournalError, MiniArchive, local_journal
 from nifty import Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, MAX_TRADE_LOSS, NET_TARGET, MAX_NET_TARGET, DAILY_LOSS_LIMIT, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices
 
 INDEX = "NSE_INDEX|Nifty 50"
@@ -542,7 +544,7 @@ def render_signal(label, session, ce, pe):
                   '<th>Buy</th><th>Sell</th><th>Net</th></tr></thead><tbody>' + previous +
                   '</tbody></table></details>')
     if not result:
-        return label + "<h2>No trade</h2><p>No qualifying breakout through 15:20 IST.</p>"
+        return label + "<h2>No trade</h2><p>No qualifying breakout through 15:26 IST.</p>"
     side = result.get("side", "")
     if "entry" not in result:
         extra = f'<p>Premium plus fees ₹{result["exposure_inr"]:,.2f}</p>' if "exposure_inr" in result else ""
@@ -586,6 +588,11 @@ def points_label(points):
     return f'<span class="{tone}">{text} pts</span>'
 
 
+SIGNAL_HEADERS = ("Sl No", "Entry date &amp; time (IST)", "Signal", "Strike", "Buy",
+                  "Initial SL", "Active SL", "Target", "Score / 100", "Outcome", "Exit IST", "Net INR")
+SIGNAL_HEADING = "".join(f"<th>{label}</th>" for label in SIGNAL_HEADERS)
+
+
 def signal_grid(sessions, strikes=None):
     trades = sorted(((t["entry_bar"], name, t) for name, day in sessions.items()
                      for t in day.trades if "entry_bar" in t), key=lambda item: item[0])
@@ -605,11 +612,11 @@ def signal_grid(sessions, strikes=None):
         state = {"target": "target", "stop": "stop", "trailing": "stop",
                  "timeout": "partial"}.get(trade.get("reason"), "open")
         marker = f' class="trade-{state}"'
+        setup_label = f'<small>{trade["lookback"]}m {trade["setup"]}</small>' if trade.get("lookback") else ""
         rows.append(f'<tr{marker}><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
-                    f'<td>{name} {trade["side"]}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
+                    f'<td>{name} {trade["side"]}{setup_label}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
                     f'{levels}<td>{trade.get("score", "-")}</td><td>{outcome}</td><td>{sold}</td><td>{net}</td></tr>')
-    return ('<div class="signal-grid"><table><thead><tr><th>Sl No</th><th>Entry date &amp; time (IST)</th>'
-            '<th>Signal</th><th>Strike</th><th>Buy</th><th>Initial SL</th><th>Active SL</th><th>Target</th><th>Score / 100</th><th>Outcome</th><th>Exit IST</th><th>Net INR</th>'
+    return (f'<div class="signal-grid"><table><thead><tr>{SIGNAL_HEADING}'
             '</tr></thead><tbody>' + "".join(reversed(rows)) + '</tbody></table></div>')
 
 
@@ -661,8 +668,18 @@ SESSION_OPEN = (9, 15)
 
 def render_windows(sessions, now, unavailable=False, idle=False):
     start = now.replace(hour=9, minute=15, second=0, microsecond=0)
-    trades = {t["window"]: (name, t) for name, day in sessions.items() for t in day.trades}
+    trades = {}
+    counts_by_window = Counter()
+    for name, session in sessions.items():
+        for trade in session.trades:
+            window = trade["window"]
+            counts_by_window[window] += 1
+            if window not in trades or trade["entry_bar"] > trades[window][1]["entry_bar"]:
+                trades[window] = name, trade
     events = {name: Counter(day.breakouts) for name, day in sessions.items()}
+    checks = {name: Counter(i for i, _ in day.option_checks) for name, day in sessions.items()}
+    ten_minute = {name: Counter(day.ten_minute_breaks) for name, day in sessions.items()}
+    retests = {n: note for day in sessions.values() for n, note in day.retest_notes.items()}
     rejected = {t["window"]: t["status"].removeprefix("Skipped: ")
                 for day in sessions.values() for t in day.skipped}
     halted = next((day.status for day in sessions.values()
@@ -694,7 +711,7 @@ def render_windows(sessions, now, unavailable=False, idle=False):
         elif halted and n > max(trades, default=-1):
             state, note, style = "SKIP", halted, "skip"
         elif now >= end:
-            state, note, style = "SKIP", rejected.get(n, "No qualifying signal"), "skip"
+            state, note, style = "SKIP", rejected.get(n, retests.get(n, "No qualifying signal")), "skip"
         elif now < begin:
             state, note, style = "NEXT", "Scheduled", "next"
         else:
@@ -702,12 +719,14 @@ def render_windows(sessions, now, unavailable=False, idle=False):
         if unavailable or idle or now < begin or now.weekday() >= 5:
             counts = '<div class="counts">Signals —</div>'
         else:
-            count = int(n in trades)
+            count = counts_by_window[n]
             raw = sum(c[n, side] for c in events.values() for side in ("CE", "PE"))
             incomplete = any(n in day.incomplete_windows for day in sessions.values())
             raw_label = "Breakouts —" if incomplete else f'{raw} breakout{"s" if raw != 1 else ""}'
             breakdown = "".join(f'<div>{name} · incomplete</div>' if n in sessions[name].incomplete_windows
-                                else f'<div>{name} · {c[n, "CE"]} CE / {c[n, "PE"]} PE</div>'
+                                else f'<div>{name} · {c[n, "CE"]} CE / {c[n, "PE"]} PE'
+                                f'<br>10m · {ten_minute[name][n, "CE"]} CE / {ten_minute[name][n, "PE"]} PE'
+                                f'<br>Option checks · {checks[name][n]}</div>'
                                 for name, c in events.items())
             counts = (f'<details class="counts"><summary><strong>{count} signal{"s" if count != 1 else ""}</strong>'
                       f'<span>{raw_label}</span></summary>'
@@ -741,7 +760,7 @@ def completed_through(inputs, now):
     return limit if limit < boundary else now
 
 
-def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None):
+def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None, active_from=None):
 
     strikes, contract_info = {}, {}
     warnings = []
@@ -845,7 +864,8 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 if cutoff < now:
                     warnings.append(f"Waiting for {cutoff:%H:%M} IST candles")
             sessions = simulate_indices(inputs, fees, slip, as_of=cutoff, confirmed=confirmed, filtered=filtered,
-                                        enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan)
+                                        enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan,
+                                        rolling=filtered, active_from=active_from)
         except (OSError, HTTPException):
             errors["Session"] = "Strike history unavailable. Retrying."
         except DataError as exc:
@@ -871,7 +891,19 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 warnings.append("Duplicate tokens. Run python setup_quotes.py with a separate Upstox app token")
             else:
                 warnings.append("Quote access denied. Check upstox.quotes.token.local")
-        total = "Retest | " + " | ".join(warnings + [total])
+        if active_from and (active_from.hour, active_from.minute) > (9, 30):
+            warnings.append(f"Active from {active_from:%H:%M} IST")
+        if sessions:
+            remaining = MAX_SETUPS - count
+            if not remaining:
+                warnings.insert(0, "Daily goal reached")
+            elif any(d.status.startswith("Daily loss limit") for d in sessions.values()):
+                warnings.insert(0, "Risk halt")
+            elif (now.hour, now.minute) >= (15, 26):
+                warnings.insert(0, "Entry period ended")
+            else:
+                warnings.insert(0, f"Daily goal {MAX_SETUPS} · {remaining} remaining")
+        total = "Rolling 5/10/15m | " + " | ".join(warnings + [total])
         if sessions and (cutoff.hour, cutoff.minute) >= (15, 30) and not (folder / "sessions.csv").exists():
             try:
                 paper_history.archive(folder, inputs, fees, slip)
@@ -940,6 +972,8 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 current = day.trades[-1]
                 side = current["side"]
                 strike = current["strike"]
+                if current.get("setup"):
+                    labels[name] += f'<span>{current["lookback"]}m {current["setup"]} · Level {current["breakout_level"]:,.2f}</span>'
                 labels[name] += f'<span>Signal #{current["signal_no"]} | {strike:,.0f} {side}</span>'
                 if side == "CE":
                     ce = scan.loaded.get((name, side, strike), ce)
@@ -969,6 +1003,80 @@ def snapshot(market, now, fees, slip, *, journal=None, feed="paper"):
     return render_page(data, fees, slip)
 
 
+def mini_trade_table(session):
+    if not session.trades:
+        return ""
+    rows = []
+    for trade in reversed(session.trades):
+        call = trade["side"] == "CE"
+        option = "Call (CE)" if call else "Put (PE)"
+        direction = "Bullish" if call else "Bearish"
+        boundary = "high" if call else "low"
+        setup = {"momentum": "breakout", "reversal": "reversal",
+                 "continuation": "continuation", "retest": "retest"}[trade["setup"]]
+        signal = (f'<strong>Buy {trade["strike"]:,.0f} {option}</strong>'
+                  f'<span>{direction} {setup}</span>'
+                  f'<span>{trade["lookback"]}-min {boundary} '
+                  f'{"retested" if setup == "retest" else "broken"}</span>')
+        state, outcome = {"target": ("target", "Target hit"), "stop": ("stop", "SL hit"),
+                          "timeout": ("partial", "Timed exit")}.get(trade.get("reason"), ("open", "Open"))
+        exit_info = (f'{trade["exit_bar"]:%H:%M}<span>₹{trade["exit"]:.2f}</span>'
+                     if "exit_bar" in trade else "—")
+        cells = (trade["signal_no"], f'{trade["entry_bar"]:%Y-%m-%d}<span>{trade["entry_bar"]:%H:%M}</span>',
+                 signal, f'{trade["strike"]:,.0f}', f'{trade["entry"]:.2f}', f'{trade["stop"]:.2f}',
+                 f'{trade["active_stop"]:.2f}', f'{trade["target"]:.2f}', trade.get("score", "—"), outcome,
+                 exit_info, f'{trade["net_inr"]:+,.2f}' if "net_inr" in trade else "—")
+        rows.append(f'<tr class="trade-{state}">' + "".join(
+            f'<td data-label="{label}">{value}</td>' for label, value in zip(SIGNAL_HEADERS, cells)) + '</tr>')
+    return ('<div class="signal-grid"><table aria-label="Crude Oil Mini paper trades"><thead><tr>'
+            + SIGNAL_HEADING
+            + '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
+
+
+def mini_snapshot(market, detailed, paper=None):
+    now = datetime.now(IST)
+    market.reload_credentials()
+    expiry, key, contracts = crude_mini.contracts_for(now.date())
+    keys = [key]
+    if detailed:
+        keys.extend(c["instrument_key"] for c in contracts)
+    values = crude_mini.quotes(market, keys)
+    future = values[key]
+    price = future["last_price"]
+    if not math.isfinite(price) or price <= 0:
+        raise DataError("MCX future price unavailable")
+    result = dict(price=f"{price:,.2f}", expiry=expiry.strftime("%d %b %Y"))
+    if not detailed:
+        if paper:
+            result.update(paper(market, key, future, contracts))
+        return result
+    previous = crude_mini.reference(future)
+    rows = crude_mini.option_rows(contracts, values)
+    result["chain"] = chain_table(rows, price, previous_close=previous)
+    result["chart"] = ""
+    try:
+        bars, session_day = market.last_session(key, now.date())
+        if bars:
+            result["chart"] = (f'<div class="row caption">MCX future · 1 min<b>{session_day:%d %b %Y} IST</b></div>'
+                               f'<div class="chart">{index_chart(bars)}</div>')
+    except (DataError, OSError, HTTPException, ValueError, KeyError):
+        result["chart"] = "<p>Futures chart unavailable.</p>"
+    stats = future.get("ohlc") or {}
+    move = f"{price-previous:+,.2f} ({(price-previous)/previous:+.2%})" if previous and previous > 0 else "—"
+    metrics = [("Future", result["price"]), ("Change", move)]
+    for field in ("open", "high", "low"):
+        value = stats.get(field)
+        metrics.append((field.title(), f"{value:,.2f}" if value else "—"))
+    result["signal"] = (f'<div class="mini">MCX · {len(rows)} strikes · Lot {int(contracts[0]["lot_size"])}'
+                        f' · Quote check {now:%H:%M:%S} IST</div>'
+                        '<div class="metrics">' + "".join(f"<div>{label}<b>{value}</b></div>" for label,value in metrics)
+                        + "</div>")
+    return result
+
+
+MINI_ENABLED = False
+
+
 def render_page(data, fees, slip):
     before, panel, after = TEMPLATE.split("<!-- panel -->")
     buttons, panels = [], []
@@ -979,6 +1087,12 @@ def render_page(data, fees, slip):
         panels.append(panel.replace("@NAME", name).replace("@HIDDEN", "" if active else "hidden")
                       .replace("@EXPIRY", item["expiry"]).replace("@CHAIN", item["chain"])
                       .replace("@SIGNAL", item["signal"]).replace("@CHART", item["chart"]))
+    if MINI_ENABLED and data.get("feed") == "paper":
+        buttons.append('<button type="button" aria-controls="CRUDEOILM" aria-pressed="false">'
+                       'Crude Oil Mini<strong>MCX</strong></button>')
+        panels.append(panel.replace('id="@NAME"', 'id="CRUDEOILM"').replace("@NAME", "Crude Oil Mini")
+                      .replace("@HIDDEN", "hidden").replace("@EXPIRY", "…").replace("@CHAIN", "")
+                      .replace("@SIGNAL", "<p>Loading MCX quotes…</p>").replace("@CHART", ""))
     return ((before + "".join(panels) + after)
             .replace("@BUTTONS", "".join(buttons)).replace("@TOTAL", data["total"])
             .replace("@BREAKDOWN_HIDDEN", "" if data["hits"] else "hidden").replace("@WINDOWS", data["windows"]).replace("@HITS", data["hits"])
@@ -1103,7 +1217,8 @@ def prevent_idle_sleep(set_state=None):
 
 class SnapshotCache:
     """Publish complete snapshots atomically. Only one worker owns the market feed."""
-    def __init__(self, build):
+    def __init__(self, build, label="Dashboard"):
+        self.label = label
         self.build = build
         self.lock = threading.Lock()
         self.current = None
@@ -1123,7 +1238,7 @@ class SnapshotCache:
         try:
             result = self.build()
         except Exception as exc:
-            print(f"Dashboard refresh failed ({type(exc).__name__}), retrying.", file=sys.stderr, flush=True)
+            print(f"{self.label} refresh failed ({type(exc).__name__}), retrying.", file=sys.stderr, flush=True)
             with self.lock:
                 self.refresh = time.monotonic() + 4
                 self.failed = True
@@ -1150,6 +1265,35 @@ def serve(market, args, journal=None):
     def demo_page():
         return preview(40, .05, minutes=152, paper_plan=True).encode()
 
+    # MCX quote work never blocks the paper scanner or shares its mutable feed state.
+    mini_sound = SoundAlerts()
+    mini_sound.lock = sound.lock
+    if MINI_ENABLED:
+        archive = MiniArchive(paper_history.ROOT, journal)
+        archive_cache = SnapshotCache(lambda: archive.sync(datetime.now(IST).date()), "Crude Mini MySQL")
+
+    def mini_paper(client, key, future, contracts):
+        now = datetime.now(IST)
+        session = mini_signals.scan(client, now, key, future, contracts, args.fees, args.slip)
+        sessions = {crude_mini.SYMBOL: session}
+        events = live_alerts(sessions, now)
+        mini_sound.update(now.date().isoformat(), events)
+        count = f"{len(session.trades)}/{mini_signals.LIMIT}"
+        grid = mini_trade_table(session)
+        warning = next((e["text"] for e in events if e["kind"] == "danger"), "")
+        return dict(count=count, paper=(
+            f'<div class="row">Paper signals · {now:%d %b %Y} · Experimental premium filter <b>{count}</b></div>'
+            f'<div class="mini">{session.status} · Closed net ₹{session.net:+,.2f}</div>'
+            + (f'<div class="exit-warning">{warning}</div>' if warning else '')
+            + ('<p>MySQL sync delayed. Saved locally.</p>' if archive_cache.failed else '')
+            + grid))
+
+    mini_caches = {}
+    for detailed in ((False, True) if MINI_ENABLED else ()):
+        client = Market(DEFAULT_TOKEN)
+        mini_caches[detailed] = SnapshotCache(
+            lambda client=client, detailed=detailed: mini_snapshot(client, detailed, mini_paper))
+
     class Monitor(ThreadingHTTPServer):
         def update_snapshot(self):
             now = datetime.now(IST)
@@ -1169,9 +1313,12 @@ def serve(market, args, journal=None):
                             folder, name, observed, market.index_quotes.get(index))
                     except (OSError, ValueError, TypeError, AttributeError):
                         print(f"{name} pre-open samples unavailable", file=sys.stderr)
+            active_from = None
+            if not args.confirmed and now.weekday() < 5 and (now.hour, now.minute) >= MONITOR_START:
+                active_from = paper_history.rolling_start(folder, now)
             data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
                                  confirmed=args.confirmed, filtered=not args.confirmed,
-                                 index_closes=closes, auction_bars=auction_bars)
+                                 index_closes=closes, auction_bars=auction_bars, active_from=active_from)
             if journal is not None and not data["available"]:
                 try:
                     saved = daily_breakdown(journal, now.date())
@@ -1191,6 +1338,10 @@ def serve(market, args, journal=None):
 
         def service_actions(self):
             now = datetime.now(IST)
+            if MINI_ENABLED:
+                archive_cache.get()
+                if now.weekday() < 5 and now.hour >= 9:
+                    mini_caches[False].get()
             if now.weekday() < 5 and MONITOR_START <= (now.hour, now.minute) <= (15, 35):
                 self.snapshots.get()
 
@@ -1207,6 +1358,19 @@ def serve(market, args, journal=None):
         def do_GET(self):
             if self.headers.get("Host") != address:
                 self.send_error(404)
+                return
+            if self.path in ("/api/crude", "/api/crude/chain"):
+                if not MINI_ENABLED:
+                    self.send_error(404)
+                    return
+                detailed = self.path.endswith("/chain")
+                current, stale = mini_caches[detailed].get()
+                item = current[1] if current else {"loading": True}
+                if detailed:
+                    scanner, failed = mini_caches[False].get()
+                    stale = stale or failed
+                    item = dict(item, paper=scanner[1]["paper"] if scanner else "Waiting for paper scanner")
+                self.send_body(json.dumps(item, ensure_ascii=False).encode(), "application/json", stale=stale)
                 return
             if self.path == "/demo":
                 self.send_body(demo_page(), "text/html")

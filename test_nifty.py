@@ -167,24 +167,24 @@ class OpeningRange(unittest.TestCase):
         self.assertEqual(len(days["SENSEX"].trades), 0)
         self.assertIn("daily loss", days["SENSEX"].latest["status"])
 
-    def test_1520_entry_and_session_close(self):
+    def test_1526_entry_and_session_close(self):
         from upstox_dashboard import render_windows
         start = self.times[0]
         end = start + 375*MINUTE
         for k in range(356,375):
             self.spot[start+k*MINUTE] = (100,101,99,100)
             self.option[start+k*MINUTE] = (100,102,98,100)
-        self.spot[start+365*MINUTE] = (100,102,99,102)
+        self.spot[start+371*MINUTE] = (100,102,99,102)
         self.assertIsNone(self.replay())
-        self.spot[start+364*MINUTE] = (100,102,99,102)
+        self.spot[start+370*MINUTE] = (100,102,99,102)
         self.option[end-MINUTE] = (100,102,98,101)
-        live = simulate(self.spot, self.option, self.option, 10, 5, 0, as_of=start+364*MINUTE)
+        live = simulate(self.spot, self.option, self.option, 10, 5, 0, as_of=start+370*MINUTE)
         self.assertFalse(live.trades)
-        window = render_windows({"NIFTY":live}, start+364*MINUTE)
-        self.assertIn("15:20",window)
+        window = render_windows({"NIFTY":live}, start+370*MINUTE)
+        self.assertIn("15:26",window)
         self.assertIn("<b>WATCH</b>",window)
-        entry = self.replay(as_of=start+365*MINUTE)
-        self.assertEqual(entry["entry_bar"].strftime("%H:%M"), "15:20")
+        entry = self.replay(as_of=start+371*MINUTE)
+        self.assertEqual(entry["entry_bar"].strftime("%H:%M"), "15:26")
         self.assertNotIn("exit", self.replay(as_of=end-MINUTE))
         closed = self.replay(as_of=end)
         self.assertEqual((closed["reason"], closed["exit_bar"], closed["exit"]), ("timeout", end, 101))
