@@ -3,12 +3,12 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from live_quotes import choose, packets, quote
 from market_flow import Book
 from nifty import IST
-from strike_scan import StrikeScan
+from strike_scan import StrikeScan, await_quote_clock
 from test_market_flow import tick
 from test_strike_scan import row, contract
 from upstox_dashboard import Market
@@ -19,6 +19,28 @@ class QuoteTests(unittest.TestCase):
         self.stamp = datetime(2026, 12, 22, 11, 30, 10, tzinfo=IST)
         self.ms = int(self.stamp.timestamp()*1000)
         self.q = quote(self.ms, 25, 25.05, 65, 130, 25, self.ms, 500)
+
+    @patch("strike_scan.time.sleep")
+    def test_stream_recovers_before_second_rest_request(self, wait):
+        with tempfile.TemporaryDirectory() as folder:
+            market = Mock()
+            feed = market.flow
+            feed.keys, feed.sources = set(), {}
+            feed.kite.snapshot.return_value = {}
+            feed.checkpoint.return_value = {}
+            market.verified_quotes.return_value = {}
+            feed.snapshot.side_effect = [(self.ms, {}), (self.ms, {}),
+                                         (self.ms+150, {"100-CE":{"quote":self.q}})]
+            day = self.stamp.date()
+            scan = StrikeScan(Path(folder), market, day, require_verified=True)
+            picks = scan.record("NIFTY", day, 150, (), [row(150)],
+                                [contract(100), contract(150)], self.stamp, 40, .05, spot=150)
+            self.assertEqual(picks["CE"][0][0], 100)
+            market.verified_quotes.assert_called_once_with(["100-CE"])
+            wait.assert_called_once()
+            market.scan_history = {}
+            market.candles.return_value.quotes = {}
+            self.assertEqual(scan.choices("NIFTY", self.stamp, "CE")[0][0], 100)
 
     def test_priority_and_divergence(self):
         q = self.q
@@ -57,6 +79,30 @@ class QuoteTests(unittest.TestCase):
         b.push(self.ms, tick(self.ms, 100, 50))
         self.assertEqual(b.snapshot(self.ms)["quote"]["ask_price"], 101)
 
+    def test_rest_errors_are_diagnostic_only(self):
+        market = Mock()
+        market._get.return_value = {"a":{"instrument_token":"k","depth":{"buy":[]}}}
+        result = Market.verified_quotes(market, ["k","absent"])
+        self.assertIn("missing bid/ask", result["k"]["issue"])
+        self.assertIn("absent", result["absent"]["issue"])
+        market._get.side_effect = OSError()
+        failed = Market.verified_quotes(market, ["k"])["k"]
+        self.assertEqual(choose(None,None,failed,self.ms), ("unverified",None))
+
+    def test_small_clock_lead_waits_without_bypassing_freshness(self):
+        future = dict(self.q, ms=self.ms+180)
+        with patch("strike_scan.time.sleep") as wait, patch("strike_scan.time.time",
+                side_effect=[self.ms/1000, (self.ms+182)/1000]):
+            now = await_quote_clock(self.ms, self.ms//60000, [future])
+            wait.assert_called_once()
+            self.assertEqual(choose(None,None,future,now)[0], "Upstox REST")
+            self.assertEqual(choose(None,None,future,self.ms)[0], "unverified")
+            self.assertEqual(await_quote_clock(self.ms,self.ms//60000,
+                             [dict(self.q,ms=self.ms+600)]),self.ms)
+            boundary = (self.ms//60000+1)*60000
+            self.assertEqual(await_quote_clock(boundary-50,self.ms//60000,
+                             [dict(self.q,ms=boundary)]),boundary-50)
+
     def test_scan_uses_stream_and_skips_rollover(self):
         with tempfile.TemporaryDirectory() as temp:
             market = Mock()
@@ -79,3 +125,34 @@ class QuoteTests(unittest.TestCase):
             flow.snapshot.side_effect = [frame, (self.ms+60000, {})]
             self.assertEqual(record()["CE"], [])
             self.assertIn("NIFTY", scan.skipped)
+
+    def test_retry_adjacent_even_when_chain_is_missing_and_record_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            market = Mock()
+            flow = market.flow
+            flow.keys = set()
+            flow.sources = {}
+            flow.kite.snapshot.return_value = {}
+            flow.snapshot.return_value = self.ms, {}
+            day = self.stamp.date()
+            scan = StrikeScan(Path(temp), market, day)
+            def record():
+                return scan.record("NIFTY", day, 150, (), [row(150)],
+                                   [contract(100), contract(150), contract(200,"PE")],
+                                   self.stamp, 40, .05, spot=150)
+            market.verified_quotes.side_effect = [{"200-PE":self.q},{"100-CE":self.q}]
+            picks = record()
+            self.assertEqual([c.args[0] for c in market.verified_quotes.call_args_list],
+                             [["100-CE","200-PE"],["100-CE"]])
+            self.assertEqual(picks["CE"][0][0],100)
+            self.assertEqual(picks["PE"][0][0],200)
+            stale = dict(self.q, traded=self.ms-20000)
+            wide = dict(self.q, ask_price=26)
+            market.verified_quotes.side_effect = [{"100-CE":stale,"200-PE":wide},{}]
+            self.assertEqual(record(),{"CE":[],"PE":[]})
+            minute = self.stamp.replace(second=0)
+            self.assertIn("last trade older",scan.rejection("NIFTY",minute,"CE"))
+            self.assertIn("spread",scan.rejection("NIFTY",minute,"PE"))
+            scan.rejections.clear()
+            self.assertEqual(scan.choices("NIFTY",minute,"CE"),[])
+            self.assertIn("last trade older",scan.rejection("NIFTY",minute,"CE"))

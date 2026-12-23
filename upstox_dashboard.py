@@ -12,6 +12,7 @@ import base64
 import gzip
 import hashlib
 import json
+from html import escape
 import math
 import os
 import ssl
@@ -30,7 +31,7 @@ from urllib.parse import quote, urlencode
 
 from dashboard import chart, demo, trailing_display
 from mysql_journal import JournalError, MiniArchive, local_journal
-from nifty import Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, DAILY_LOSS_LIMIT, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices, PAPER_CAPITAL, MAX_PURCHASE
+from nifty import PAPER_SESSIONS, entry_budget, Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, DAILY_LOSS_LIMIT, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices, PAPER_CAPITAL, MAX_PURCHASE
 from signal_strategies import PROFILES, MIN_RISK, MAX_RISK, MIN_GAIN, MAX_GAIN
 
 INDEX = "NSE_INDEX|Nifty 50"
@@ -75,6 +76,9 @@ class Market:
         self._quotes = {}
         self.index_quotes = {}
         self._bars = {}
+        self.replay_cache = {}
+        self.quote_view = None
+        self._comparison = {}
         self._cache_day = None
         self._closed = {}
         self.scan_history = {}
@@ -105,11 +109,17 @@ class Market:
             self._bars.clear()
             self._closed.clear()
             self.scan_history.clear()
+            self.replay_cache.clear()
+            self.quote_view = None
+            self._comparison.clear()
 
     def begin_snapshot(self, day):
         if day != self._cache_day:
             self._closed.clear()
             self.scan_history.clear()
+            self.replay_cache.clear()
+            self.quote_view = None
+            self._comparison.clear()
         # Share spot/option bars within a refresh. Only past dates survive a refresh.
         self._bars = {k: v for k, v in self._bars.items()
                       if self._cache_day == day and k[1] < day and k[2] and v}
@@ -255,8 +265,12 @@ class Market:
 
     def index_closes(self):
         """Derive the comparison close from the same quote as its daily move."""
+        now = datetime.now(IST)
+        regular = self._cache_day == now.date() and SESSION_OPEN <= (now.hour, now.minute) < (15, 30)
         closes = {}
         self.index_quotes = {}
+        if regular and self._comparison:
+            return self._comparison.copy()
         query = urlencode({"instrument_key": ",".join(INDICES.values())})
         try:
             quotes = self._get("/v2/market-quote/quotes?" + query)
@@ -269,28 +283,38 @@ class Market:
                         closes[key] = round(price - change, 2)
         except (DataError, OSError, HTTPException, ValueError, TypeError, AttributeError, KeyError):
             pass  # Optional display data must never interrupt signal processing.
+        if regular and len(closes) == len(INDICES):
+            self._comparison = closes.copy()
         return closes
 
     def verified_quotes(self, keys):
         if not keys:
             return {}
+        result = {k: dict(issue="contract absent from REST response") for k in keys}
         try:
             quotes = self._get("/v2/market-quote/quotes?" + urlencode({"instrument_key": ",".join(keys[:100])}))
+        except AuthError:
+            return {k: dict(issue="REST quote access denied") for k in keys}
         except (DataError, OSError, HTTPException):
-            return {}
-        result = {}
+            return {k: dict(issue="REST quote request failed") for k in keys}
         for item in quotes.values():
+            if not isinstance(item, dict) or item.get("instrument_token") not in result:
+                continue
+            key = item["instrument_token"]
+            depth = item.get("depth")
+            if not isinstance(depth, dict) or not depth.get("buy") or not depth.get("sell"):
+                result[key] = dict(issue="REST missing bid/ask depth")
+                continue
             try:
-                depth = item["depth"]
                 buy, sell = depth["buy"][0], depth["sell"][0]
                 stamp = str(item["timestamp"])
                 ms = int(stamp) if stamp.isdigit() else int(datetime.fromisoformat(stamp).timestamp()*1000)
-                result[item["instrument_token"]] = live_quote(
+                result[key] = live_quote(
                     ms, float(buy["price"]), float(sell["price"]), int(buy["quantity"]),
                     int(sell["quantity"]), float(item["last_price"]), int(item["last_trade_time"]),
                     item.get("oi"))
             except (KeyError, IndexError, TypeError, ValueError, OverflowError):
-                continue
+                result[key] = dict(issue="invalid REST price or timestamp")
         return result
 
     def fill_depth(self, contracts, rows, strike):
@@ -574,7 +598,7 @@ def render_signal(label, session, ce, pe):
                   '<th>Buy</th><th>Sell</th><th>Net</th></tr></thead><tbody>' + previous +
                   '</tbody></table></details>')
     if not result:
-        return label + "<h2>No trade</h2><p>No qualifying breakout through 15:26 IST.</p>"
+        return label + "<h2>No trade</h2><p>No qualifying breakout before the entry cutoff.</p>"
     side = result.get("side", "")
     if "entry" not in result:
         extra = f'<p>Premium plus fees ₹{result["exposure_inr"]:,.2f}</p>' if "exposure_inr" in result else ""
@@ -711,7 +735,7 @@ MONITOR_START = (9, 0)
 SESSION_OPEN = (9, 15)
 
 
-def render_windows(sessions, now, unavailable=False, idle=False):
+def render_windows(sessions, now, unavailable=False, idle=False, *, paced=False):
     start = now.replace(hour=9, minute=15, second=0, microsecond=0)
     trades = {}
     counts_by_window = Counter()
@@ -727,10 +751,17 @@ def render_windows(sessions, now, unavailable=False, idle=False):
     retests = {n: note for day in sessions.values() for n, note in day.retest_notes.items()}
     rejected = {t["window"]: t["status"].removeprefix("Skipped: ")
                 for day in sessions.values() for t in day.skipped}
+    rejections = [Counter() for _ in WINDOWS]
+    for name, day in sessions.items():
+        for item in day.skipped:
+            reason = item["status"].removeprefix("Skipped: ")
+            rejections[item["window"]][name, reason] += 1
     halted = next((day.status for day in sessions.values()
                    if day.status.startswith("Daily loss limit")), "")
     cells = []
     for n, (left, right) in enumerate(WINDOWS):
+        if paced:
+            right = min(right, PAPER_SESSIONS[-1][1])
         begin, end = start + left * MINUTE, start + right * MINUTE
         if n == 0:
             begin = start.replace(hour=MONITOR_START[0], minute=MONITOR_START[1])
@@ -773,11 +804,30 @@ def render_windows(sessions, now, unavailable=False, idle=False):
                                 f'<br>10m · {ten_minute[name][n, "CE"]} CE / {ten_minute[name][n, "PE"]} PE'
                                 f'<br>Option checks · {checks[name][n]}</div>'
                                 for name, c in events.items())
+            if rejections[n]:
+                breakdown += '<div>Skipped checks</div>' + "".join(
+                    f'<div>{name} · {qty} × {escape(reason)}</div>'
+                    for (name, reason), qty in rejections[n].most_common())
             counts = (f'<details class="counts"><summary><strong>{count} signal{"s" if count != 1 else ""}</strong>'
                       f'<span>{raw_label}</span></summary>'
                       f'<div class="split">{breakdown}</div></details>')
         cells.append(f'<li class="{style}"><time>{begin:%H:%M}<span>–{end:%H:%M}</span></time>'
                      f'<b>{state}</b><span>{note}</span>{counts}</li>')
+    return "".join(cells)
+
+
+def session_targets(sessions, now):
+    start = now.replace(hour=9, minute=15, second=0, microsecond=0)
+    entries = [(t["entry_bar"] - start)//MINUTE for day in sessions.values() for t in day.trades]
+    cells = []
+    for left, right, target in PAPER_SESSIONS:
+        begin, end = start + left*MINUTE, start + right*MINUTE
+        taken = sum(left <= m < right for m in entries)
+        carry = max(0, entry_budget(left) - target - sum(m < left for m in entries))
+        style = "next" if now < begin else "watch" if now < end else "filled" if taken else "skip"
+        detail = "Scheduled" if now < begin else f"Entries {taken} | {carry} carried in"
+        cells.append(f'<li class="{style}"><time>{begin:%H:%M}&ndash;{end:%H:%M}</time>'
+                     f'<b>Target {target}</b><span>{detail}</span></li>')
     return "".join(cells)
 
 
@@ -805,10 +855,10 @@ def completed_through(inputs, now):
     return limit if limit < boundary else now
 
 
-def dashboard_response(body, seeds, flow, now):
+def dashboard_response(body, seeds, flow, now, *, stale=False):
     """Keep the analysis timestamp separate from the quote check on each request."""
     data = json.loads(body)
-    data["signal_time"] = data["time"]
+    data["signal_time"] = data.get("signal_time", data["time"])
     data["time"] = now.strftime("%d %b %Y · %H:%M:%S IST")
     if now.weekday() >= 5 or (now.hour, now.minute) >= (15, 30):
         state = "Outside session"
@@ -822,8 +872,19 @@ def dashboard_response(body, seeds, flow, now):
             x.get("live", {}).get("index_ms") or x.get("live", {}).get("fresh_options")
             for x in data["indices"].values()) else "Awaiting fresh quotes"
     data["quote_status"] = state
+    if data["signal_time"] == "Pending":
+        data["signal_status"] = "Calculating signals"
+    elif stale or data.get("day", now.date().isoformat()) != now.date().isoformat():
+        data["signal_status"] = "Previous signals only"
+        data["alerts"] = []
+    elif state in ("Streaming", "Awaiting fresh quotes") and not data.get("signals_ready", True):
+        data["signal_status"] = "Waiting for candles"
+    else:
+        data["signal_status"] = ""
     data["poll_seconds"] = {"Streaming": 1, "Pre-open": 5,
                             "Awaiting fresh quotes": 5}.get(state, 60)
+    if data["signal_time"] == "Pending":
+        data["poll_seconds"] = min(5, data["poll_seconds"])
     return json.dumps(data, ensure_ascii=False).encode()
 
 
@@ -904,7 +965,9 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     folder = paper_history.ROOT / now.date().isoformat()
     prices, expiries, chains, labels, inputs, errors = {}, {}, {}, {}, {}, {}
     charts, chart_days = {}, {}
-    scan = StrikeScan(folder, market, now.date()) if filtered and feed == "paper" else None
+    # Preserve the existing paper ledger on deployment day and earlier dates.
+    paced = filtered and feed == "paper" and now.date() >= date(2026, 12, 24)
+    scan = StrikeScan(folder, market, now.date(), require_verified=paced) if filtered and feed == "paper" else None
     clock = (now.hour, now.minute)
     preopen = now.weekday() < 5 and MONITOR_START <= clock < SESSION_OPEN
     trading_day = now.weekday() < 5 and clock >= SESSION_OPEN
@@ -957,7 +1020,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                         bars.previous_close = market._last_close(index, now.date()-timedelta(days=1))
                         if not bars.previous_close:
                             raise DataError("Previous session close unavailable.")
-                        issue = market.fill_depth(contracts, rows, strikes[name])
+                        issue = None if scan else market.fill_depth(contracts, rows, strikes[name])
                         if scan:
                             if (now.hour, now.minute) < (15,30) and market.flow is None:
                                 market.flow = LiveFlow(market)
@@ -971,6 +1034,11 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                             call = f'{allowed["CE"]:,.0f}' if "CE" in allowed else "Unavailable"
                             put = f'{allowed["PE"]:,.0f}' if "PE" in allowed else "Unavailable"
                             labels[name] += f'<span>CE below ATM · {call} | PE above ATM · {put}</span>'
+                            if name in scan.latest:
+                                for side in ("CE", "PE"):
+                                    if not picks[side]:
+                                        issue_text = scan.rejection(name, scan.latest[name], side)
+                                        labels[name] += f'<span>{side} skipped · {issue_text}</span>'
                             covered = sum("observed_ms" in x for x in metrics.values())
                             mode = market.flow.status if market.flow else "Closed"
                             labels[name] += f'<span>Depth {mode} | {covered}/{len(metrics)} fresh</span>'
@@ -984,7 +1052,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                             warnings.append(name + " quote refresh crossed minute, sample skipped")
                         elif not paper_history.capture(folder, name, expiry, strikes[name],
                                                      inputs[name], rows, observed):
-                            if not scan or not any(picks.values()):
+                            if not scan or (not any(picks.values()) and name not in scan.latest):
                                 warnings.append(name + " " + (issue or "bid/ask unavailable"))
                 except NoSession:
                     idle = True  # Exchange closed today; quotes already come from the last session.
@@ -1005,6 +1073,18 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
         except (OSError, HTTPException, ValueError, KeyError, TypeError, IndexError, OverflowError):
             errors[name] = "Check network, candles and contract details."
 
+    # Publish quote inputs before replay. Readers overlay ticks on private copies.
+    monitor = display_seeds is not None and isinstance(market, Market) and feed == "paper"
+    if monitor and display_seeds and not errors and not idle:
+        pending = loading_snapshot(now)
+        pending.update(loading=False, sound="Starting", time="Pending", total="Calculating signals...")
+        seeds = {}
+        for name, seed in display_seeds.items():
+            pending["indices"][name].update(price=prices[name], expiry=expiries[name],
+                chain=chains[name], signal="<h2>Calculating signals...</h2>")
+            seeds[name] = seed + (dict(charts.get(name) or {}), None, None)
+        market.quote_view = now.date(), json.dumps(pending).encode(), seeds
+
     # Never rebuild the shared risk ledger from only one feed after an outage.
     sessions = {}
     cutoff = now
@@ -1016,7 +1096,8 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                     warnings.append(f"Waiting for {cutoff:%H:%M} IST candles")
             sessions = simulate_indices(inputs, fees, slip, as_of=cutoff, confirmed=confirmed, filtered=filtered,
                                         enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan,
-                                        rolling=filtered, active_from=active_from,
+                                        rolling=filtered, active_from=active_from, paced=paced,
+                                        replay_cache=market.replay_cache if monitor and scan else None,
                                         strategies=STRATEGIES if filtered else None)
         except (OSError, HTTPException):
             errors["Session"] = "Strike history unavailable. Retrying."
@@ -1051,9 +1132,13 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 warnings.insert(0, "Daily goal reached")
             elif any(d.status.startswith("Daily loss limit") for d in sessions.values()):
                 warnings.insert(0, "Risk halt")
-            elif (now.hour, now.minute) >= (15, 26):
+            elif (now.hour, now.minute) >= (15, 20 if paced else 26):
                 warnings.insert(0, "Entry period ended")
             else:
+                if paced:
+                    minute = (now - now.replace(hour=9, minute=15, second=0, microsecond=0)) // MINUTE
+                    slots = max(0, entry_budget(minute) - count)
+                    warnings.insert(0, f"{slots} available this session including carryover")
                 warnings.insert(0, f"Daily goal {MAX_SETUPS} · {remaining} remaining")
         total = " · ".join(PROFILES[s]["label"] for s in STRATEGIES) + " | " + " | ".join(warnings + [total])
         if sessions and (cutoff.hour, cutoff.minute) >= (15, 30) and not (folder / "sessions.csv").exists():
@@ -1110,7 +1195,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 side, _ = day.watch
                 if scan:
                     watch_label = (f"Candidate: {name} {day.watch_strike:,.0f} {side}"
-                                   if day.watch_strike is not None else f"No eligible {side} strike")
+                                   if day.watch_strike is not None else f"Rechecking {side} eligibility")
                     labels[name] += f"<span>{watch_label}</span>"
                 option = ce if side == "CE" else pe
                 stamp = cutoff.replace(second=0, microsecond=0) - MINUTE
@@ -1160,8 +1245,11 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                              signal=signal, chart=chart_html)
     return dict(feed=feed, indices=indices, total=total, journal=storage, day=now.date().isoformat(),
                 time=now.strftime("%d %b %Y \u00b7 %H:%M:%S IST"),
-                windows=render_windows(sessions, now, bool(errors), idle),
+                windows=((session_targets(sessions, now) if filtered and feed == "paper" and sessions else "")
+                         + render_windows(sessions, now, bool(errors), idle, paced=paced)),
                 alerts=live_alerts(sessions, now) if feed == "paper" and cutoff == now else [],
+                signal_time=cutoff.strftime("%d %b %Y \u00b7 %H:%M:%S IST") if sessions else "Unavailable",
+                signals_ready=bool(sessions) and cutoff == now,
                 available=bool(sessions), hits=render_hits(sessions, None if scan else strikes))
 
 
@@ -1386,7 +1474,10 @@ def prevent_idle_sleep(set_state=None):
 
 class SnapshotCache:
     """Publish complete snapshots atomically. Only one worker owns the market feed."""
-    def __init__(self, build, label="Dashboard"):
+    def __init__(self, build, label="Dashboard", *, session_aware=False):
+        self.session_aware = session_aware
+        self.idle = False
+        self.viewer_until = 0
         self.label = label
         self.build = build
         self.lock = threading.Lock()
@@ -1394,13 +1485,22 @@ class SnapshotCache:
         self.refresh = 0
         self.running = self.failed = False
 
-    def get(self):
+    def get(self, *, viewer=False):
         with self.lock:
             now = time.monotonic()
+            if viewer:
+                # Cover one browser polling interval plus scheduling jitter.
+                self.viewer_until = now + 75
+            if self.session_aware:
+                clock = datetime.now(IST)
+                idle = clock.weekday() >= 5 or not MONITOR_START <= (clock.hour, clock.minute) <= (15, 35)
+                if idle != self.idle:
+                    self.refresh = 0
+                    self.idle = idle
             if not self.running and now >= self.refresh:
                 self.running = True
                 threading.Thread(target=self._update, args=(now,), daemon=True).start()
-            stale = self.failed or bool(self.current and now - self.current[0] >= 15)
+            stale = self.failed or bool(self.current and now - self.current[0] >= (75 if self.idle else 15))
             return self.current, stale
 
     def _update(self, started):
@@ -1415,7 +1515,7 @@ class SnapshotCache:
             return
         with self.lock:
             self.current = started, result
-            self.refresh = max(started + 4.5, time.monotonic() + .25)
+            self.refresh = max(started + (60 if self.idle else 4.5), time.monotonic() + .25)
             self.running = self.failed = False
 
 
@@ -1521,7 +1621,10 @@ def serve(market, args, journal=None):
                 archive_cache.get()
                 if now.weekday() < 5 and now.hour >= 9:
                     mini_caches[False].get()
-            if now.weekday() < 5 and MONITOR_START <= (now.hour, now.minute) <= (15, 35):
+            # Run the minute refresh independently of browser polling. Otherwise
+            # an idle poll can start a refresh and display the old result for 60s.
+            if (now.weekday() < 5 and MONITOR_START <= (now.hour, now.minute) <= (15, 35)
+                    or time.monotonic() < self.snapshots.viewer_until):
                 self.snapshots.get()
 
     class Page(BaseHTTPRequestHandler):
@@ -1574,21 +1677,33 @@ def serve(market, args, journal=None):
             if self.path not in ("/", "/api/dashboard"):
                 self.send_error(404)
                 return
-            current, stale = self.server.snapshots.get()
+            current, stale = self.server.snapshots.get(viewer=True)
             api = self.path == "/api/dashboard"
             content_type = "application/json" if api else "text/html"
+            now = datetime.now(IST)
+            view = market.quote_view
+            if view and view[0] != now.date():
+                view = None
             if current is None:
-                data = loading_snapshot(datetime.now(IST))
+                if api and view:
+                    body = dashboard_response(view[1], view[2], market.flow, now)
+                    self.send_body(body, content_type, stale=stale)
+                    return
+                data = loading_snapshot(now)
                 body = json.dumps(data).encode() if api else render_page(data, args.fees, args.slip).encode()
                 self.send_body(body, content_type, stale=stale)
                 return
             started, responses = current
             body, compressed = responses[self.path]
             if api:
-                body = dashboard_response(body, responses["seeds"], market.flow, datetime.now(IST))
+                seeds = responses["seeds"]
+                if view and SESSION_OPEN <= (now.hour, now.minute) < (15, 30):
+                    seeds = {name: seed[:6] + seeds.get(name, seed)[6:]
+                             for name, seed in view[2].items()}
+                body = dashboard_response(body, seeds, market.flow, now, stale=stale)
                 compressed = None
             if stale and not api:
-                body = body.replace(b'id="stale" role="alert" hidden', b'id="stale" role="alert"')
+                body = body.replace(b'<time>Requested ', b'<time>Previous snapshot ')
                 compressed = None
             self.send_body(body, content_type, compressed, stale, started)
 
@@ -1621,7 +1736,7 @@ def serve(market, args, journal=None):
         server.power_status = "Idle sleep blocked" if awake else "Idle sleep protection unavailable"
         print(server.power_status, flush=True)
         address = f"127.0.0.1:{server.server_port}"
-        server.snapshots = SnapshotCache(server.update_snapshot)
+        server.snapshots = SnapshotCache(server.update_snapshot, session_aware=True)
         server.snapshots.get()
         print(f"Open http://{address}/  |  Ctrl+C stops the monitor.", flush=True)
         if not args.no_browser:

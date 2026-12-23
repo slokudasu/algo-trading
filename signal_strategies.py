@@ -60,6 +60,7 @@ LIMITS = {
 PROFILES = {name: dict(LEGACY_PROFILES[name], loss=loss, gain=gain, max_gain=MAX_GAIN)
             for name, (loss, gain) in LIMITS.items()}
 NAMES = tuple(PROFILES)
+RESEARCH = ("channel20", "sma5x20")
 
 # The rolling setup keeps its own 5/10/15-minute label; the rest use a
 # fixed lookback so the journal column stays an integer.
@@ -180,7 +181,7 @@ def events(strategy, instruments, name, start, i, ranges, orb_done, last_fire):
     spot, ce, pe, _ = instruments[name]
     if strategy == "orb":
         return orb_ideas(spot, ce, pe, name, start, i, ranges, orb_done)
-    if strategy not in TRIGGERED:
+    if strategy not in TRIGGERED + RESEARCH:
         raise ValueError(f"Unknown strategy {strategy}")
     if i < 21 or last_fire.get((name, strategy), -GAP) > i - GAP:
         return []
@@ -196,6 +197,23 @@ def events(strategy, instruments, name, start, i, ranges, orb_done, last_fire):
     closes = [spot[t][3] for t in times]
     bars = [spot[t] for t in times]
     for side, option in (("CE", ce), ("PE", pe)):
+        if strategy in RESEARCH:
+            sign = 1 if side == "CE" else -1
+            if strategy == "channel20":
+                boundary = (max(b[1] for b in bars[-21:-1]) if sign == 1
+                            else min(b[2] for b in bars[-21:-1]))
+                if sign*(closes[-1]-boundary) <= 0:
+                    continue
+            else:
+                boundary = fsum(closes[-20:])/20
+                previous = fsum(closes[-6:-1])/5 - fsum(closes[-21:-1])/20
+                if sign*previous > 0 or sign*(fsum(closes[-5:])/5-boundary) <= 0:
+                    continue
+            # Compare entry rules with the same momentum risk and exit profile.
+            meta = meta_for("momentum", side, boundary)
+            meta.update(setup=strategy, lookback=20, entry_reason=strategy)
+            ideas.append(dict(side=side, boundary=boundary, meta=meta))
+            continue
         if strategy in SCALP:
             if strategy not in triggers(spot, option, times, side):
                 continue

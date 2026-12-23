@@ -37,7 +37,7 @@ def live_alerts(sessions, now):
         if session.watch:
             side, stamp = session.watch
             contract = (f"{name} {session.watch_strike:,.0f} {side} (candidate)"
-                        if session.watch_strike is not None else f"{name} {side} | No eligible strike")
+                        if session.watch_strike is not None else f"{name} {side} | Rechecking eligibility")
             events.append(dict(kind="watch", key=f"{stamp.isoformat()}-{name}-{side}-watch",
                                text=f"Watch only | {contract} | {stamp:%H:%M} IST | {session.watch_note}".strip()))
         for trade in session.trades:

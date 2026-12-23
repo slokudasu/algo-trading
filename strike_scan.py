@@ -1,15 +1,28 @@
 """Minute-stamped contract selection for the shared paper simulator."""
 import json
 import math
+import time
 from datetime import timedelta
 
-from live_quotes import apply_quotes, fresh
+from live_quotes import apply_quotes, choose, fresh
 from paper_history import save_json
 from market_flow import imbalance
 from nifty import MAX_PURCHASE
 from signal_strategies import RISK_PLAN
 
 MINUTE = timedelta(minutes=1)
+
+
+def await_quote_clock(ms, bucket, quotes):
+    """Wait for small broker clock leads, never accept a future or later-minute quote."""
+    ahead = [stamp for q in quotes if q for stamp in (q.get("ms", 0), q.get("traded", 0))
+             if ms < stamp <= ms+500 and stamp//60000 == bucket]
+    if not ahead:
+        return ms
+    delay = max(ahead) - int(time.time()*1000)
+    if 0 < delay <= 500:
+        time.sleep((delay+1)/1000)
+    return int(time.time()*1000)
 
 
 def adjacent_strikes(contracts, spot):
@@ -20,6 +33,20 @@ def adjacent_strikes(contracts, spot):
     atm = min(range(len(ladder)), key=lambda i: abs(ladder[i]-spot))
     return {side: ladder[i] for side, i in (("CE", atm-1), ("PE", atm+1))
             if 0 <= i < len(ladder)}
+
+
+def price_issue(data, lot, fees, slip, budget):
+    bid, ask = (float(data.get(k) or 0) for k in ("bid_price", "ask_price"))
+    if not (math.isfinite(ask) and 0 < bid <= ask):
+        return data.get("quote_issue") or "missing or crossed bid/ask"
+    if lot <= 0:
+        return "invalid lot size"
+    if ask > bid*1.01:
+        return f"spread {(ask-bid)/bid:.2%} exceeds 1%"
+    cost = (ask + slip)*lot + fees
+    if cost > budget:
+        return f"lot INR {cost:,.2f} exceeds INR {budget:,.0f}"
+    return None
 
 
 def eligible_quotes(rows, contracts, fees, slip, budget):
@@ -35,16 +62,15 @@ def eligible_quotes(rows, contracts, fees, slip, budget):
             data = (row.get(field) or {}).get("market_data") or {}
             bid, ask = (float(data.get(k) or 0) for k in ("bid_price", "ask_price"))
             lot = int(contract["lot_size"])
-            if not (math.isfinite(ask) and 0 < bid <= ask <= bid*1.01 and lot > 0):
-                continue
-            if (ask + slip)*lot + fees > budget:
+            if price_issue(data, lot, fees, slip, budget):
                 continue
             picks[side].append([strike, lot, contract["instrument_key"], bid, ask])
     return picks
 
 
 class StrikeScan:
-    def __init__(self, folder, market, day):
+    def __init__(self, folder, market, day, *, require_verified=False):
+        self.require_verified = require_verified
         self.folder = folder / "chain"
         self.market = market
         self.day = day
@@ -58,6 +84,8 @@ class StrikeScan:
         self.allowed = {}
         self.dynamic_keys = {}
         self.risk_plans = {}
+        self.rejections = {}
+        self.latest = {}
 
     def path(self, name, stamp):
         expiry = self.sources[name][0]
@@ -83,19 +111,57 @@ class StrikeScan:
             feed.kite.watch(name, expiry, keys)
             ms, stream = feed.snapshot(keys.values())
             if inputs is not None:
-                backup = feed.kite.snapshot()
-                missing = [item[2] for group in picks.values() for item in group
-                           if not fresh(stream.get(item[2], {}).get("quote"), ms)
-                           and not fresh(backup.get(item[2]), ms)]
-                rest = self.market.verified_quotes(missing)
-                ms, stream = feed.snapshot(keys.values())
+                # Never require a usable chain quote before asking REST for missing depth.
+                rest = {}
+                bucket = int(observed.timestamp())//60
+                for attempt in range(3):
+                    if ms//60000 != bucket:
+                        break
+                    if spot is not None and index_key:
+                        tick = feed.display()[0].get(index_key)
+                        if tick and 0 <= ms-tick[0] <= 5000 and tick[0]//60000 == bucket:
+                            spot = tick[1][3]
+                    if spot is not None:
+                        adjacent = adjacent_strikes(contracts, spot)
+                        wanted = [keys[k,s] for s,k in adjacent.items() if (k,s) in keys]
+                    else:
+                        wanted = [item[2] for group in picks.values() for item in group]
+                    backup = feed.kite.snapshot()
+                    ms = await_quote_clock(ms, bucket, (
+                        q for k in wanted for q in (stream.get(k, {}).get("quote"),
+                                                    backup.get(k), rest.get(k))))
+                    if ms//60000 != bucket:
+                        break
+                    missing = [k for k in wanted if not fresh(stream.get(k, {}).get("quote"), ms)
+                               and not fresh(backup.get(k), ms) and not fresh(rest.get(k), ms)]
+                    conflicts = [k for k in wanted if choose(stream.get(k, {}).get("quote"),
+                                 backup.get(k), rest.get(k), ms)[0] == "disagreement"]
+                    if attempt == 2:
+                        break
+                    if attempt and (missing or conflicts) and ms % 60000 < 59750:
+                        # Give both streams time to recover before repeating REST.
+                        time.sleep(.15)
+                        ms, stream = feed.snapshot(keys.values())
+                        if ms//60000 != bucket:
+                            break
+                        backup = feed.kite.snapshot()
+                        missing = [k for k in missing if not fresh(stream.get(k, {}).get("quote"), ms)
+                                   and not fresh(backup.get(k), ms)]
+                    if missing:
+                        rest.update(self.market.verified_quotes(missing))
+                    elif attempt and not conflicts:
+                        break
+                    ms, stream = feed.snapshot(keys.values())
                 if ms//60000 != int(observed.timestamp())//60:
                     self.skipped.add(name)
                     self.metrics[name] = {}
                     self.breaks[name] = set()
                     feed.sources[name] = {"minute changed": len(keys)}
                     return {"CE": [], "PE": []}
-                feed.sources[name] = apply_quotes(rows, keys, stream, feed.kite.snapshot(), rest, ms)
+                if spot is not None:
+                    present = {float(row["strike_price"]) for row in rows}
+                    rows.extend({"strike_price": k} for k in adjacent.values() if k not in present)
+                feed.sources[name] = apply_quotes(rows, keys, stream, backup, rest, ms)
                 picks = eligible_quotes(rows, contracts, fees, slip, MAX_PURCHASE)
             # Never leak updates from a later minute into a completed signal.
             if ms//60000 != int(observed.timestamp())//60:
@@ -103,10 +169,6 @@ class StrikeScan:
             if stream:
                 save_json(checkpoint, feed.checkpoint(keys.values()))
         if spot is not None:
-            if feed and index_key:
-                tick = feed.display()[0].get(index_key)
-                if tick and 0 <= ms-tick[0] <= 5000 and tick[0]//60000 == ms//60000:
-                    spot = tick[1][3]
             self.allowed[name] = adjacent_strikes(contracts, spot)
             picks = {side: [q for q in group if q[0] == self.allowed[name].get(side)]
                      for side, group in picks.items()}
@@ -152,20 +214,40 @@ class StrikeScan:
         flow = {f"{strike:g}-{side}": value for (strike, side), value in self.metrics[name].items()}
         snapshot = dict(picks, highs=highs, flow=flow)
         if spot is not None:
+            by_strike = {float(row["strike_price"]): row for row in rows}
+            lots = {c["instrument_key"]: int(c["lot_size"]) for c in contracts}
+            rejected = {}
+            for side, field in (("CE", "call_options"), ("PE", "put_options")):
+                if picks[side]:
+                    continue
+                strike = self.allowed[name].get(side)
+                key = keys.get((strike, side))
+                if not key:
+                    rejected[side] = "adjacent strike unavailable"
+                    continue
+                data = (by_strike.get(strike, {}).get(field) or {}).get("market_data") or {}
+                issue = price_issue(data, lots[key], fees, slip, MAX_PURCHASE)
+                rejected[side] = f"{strike:,.0f} {side} · {issue}"
+            self.latest[name] = observed.replace(second=0, microsecond=0)
+            self.rejections[name, self.latest[name]] = rejected
             snapshot.update(spot=spot, adjacent_strikes=self.allowed[name], exit_policy="dynamic-v1",
-                            risk_plan=RISK_PLAN)
+                            risk_plan=RISK_PLAN, rejected=rejected)
         save_json(path, snapshot)
         return picks
+
+    def rejection(self, name, minute, side):
+        return self.rejections.get((name, minute), {}).get(side, "no eligible quote recorded")
 
     def watch_strike(self, name, stamp, side, remaining, fees, slip):
         """Closest affordable strike at the original breakout, before retest scoring."""
         minute = stamp - MINUTE
         path = self.path(name, minute)
         spot = self.sources[name][2][0]
-        if minute not in spot or not path.exists():
+        if not path.exists() or (minute not in spot and minute != self.latest.get(name)):
             return None
-        price = spot[minute][3]
-        picks = json.loads(path.read_text(encoding="utf8"))[side]
+        saved = json.loads(path.read_text(encoding="utf8"))
+        price = saved["spot"] if "spot" in saved else spot[minute][3]
+        picks = saved[side]
         ranked = [(abs(strike-price), ask-bid, strike) for strike, lot, _, bid, ask in picks
                   if (ask+slip)*lot + fees <= remaining]
         return min(ranked)[2] if ranked else None
@@ -198,14 +280,30 @@ class StrikeScan:
         expiry, opening, inputs = self.sources[name]
         path = self.path(name, stamp)
         if not path.exists():
-            if name in self.allowed:
+            if self.require_verified or name in self.allowed:
+                self.rejections[name, stamp] = {s:"missing minute snapshot" for s in ("CE","PE")}
                 return []
             # Pre-upgrade sessions only recorded the opening strike. Never backfill
             # an earlier decision with a current chain.
             option = inputs[1 if side == "CE" else 2]
             return [(opening, option, inputs[3])]
         snapshot = json.loads(path.read_text(encoding="utf8"))
+        self.rejections[name, stamp] = snapshot.get("rejected", {})
+        if not snapshot[side] and side not in self.rejections[name, stamp]:
+            strike = snapshot.get("adjacent_strikes", {}).get(side)
+            if strike is not None:
+                source = snapshot.get("flow", {}).get(f"{strike:g}-{side}", {}).get("source")
+                self.rejections[name, stamp][side] = {
+                    "unverified":"unverified quote", "disagreement":"broker prices disagree"
+                }.get(source, "no spread and premium match")
         picks = snapshot[side]
+        if self.require_verified:
+            adjacent = snapshot.get("adjacent_strikes", {}).get(side)
+            picks = [p for p in picks if p[0] == adjacent and
+                     snapshot.get("flow", {}).get(f"{p[0]:g}-{side}", {}).get("source")
+                     in ("Upstox WS", "Kite WS", "Upstox REST")]
+            if not picks:
+                self.rejections[name, stamp].setdefault(side, "no verified adjacent quote")
         candidates = []
         for strike, lot, key, bid, ask in picks:
             # A dynamic position may stay open beyond the legacy cache horizon.

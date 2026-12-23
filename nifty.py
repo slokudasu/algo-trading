@@ -1,5 +1,6 @@
 ﻿"""Offline opening-range experiment using saved Kite one-minute responses."""
 import argparse
+from copy import deepcopy
 import json
 import math
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
@@ -25,7 +26,28 @@ SCAN_END = SESSION_MINUTES - 4  # last entry at 15:26 IST
 MORNING_END = 65  # 10:20 IST
 EARLY_RANGE_MINUTES = 5
 ENTRY_CUTOFF = (9, 20)  # No entry through the 09:20 IST minute.
-MAX_SETUPS = 10
+# Entry-minute offsets from 09:15 IST. Unfilled slots remain available.
+PAPER_SESSIONS = ((0, 75, 3), (75, 150, 2), (150, 225, 1),
+                  (225, 300, 2), (300, 365, 2))
+MAX_SETUPS = sum(n for _, _, n in PAPER_SESSIONS)
+
+
+def entry_budget(minute):
+    if not 0 <= minute < PAPER_SESSIONS[-1][1]:
+        return 0
+    return sum(n for left, _, n in PAPER_SESSIONS if minute >= left)
+
+
+def candidate_rank(candidate, paced):
+    name, side, _, _, meta = candidate
+    spread = meta.get("ask", 0) - meta.get("bid", 0)
+    if paced and meta.get("bid", 0) > 0:
+        spread /= meta["bid"]
+    return (-meta.get("score", 0), -meta.get("flow_score", 0), spread,
+            -meta.get("relative_volume", 0) if paced else 0, meta.get("strike", 0))
+
+
+
 # Minute offsets from 09:15. Only the final window extends to the entry cutoff.
 WINDOW_EDGES = (0, 36, 73, 109, 146, 182, 219, 255, 292, 328, SCAN_END)
 WINDOWS = tuple(zip(WINDOW_EDGES, WINDOW_EDGES[1:]))
@@ -174,14 +196,21 @@ def sideways_market(bars, direction, entry_time):
             or math.fsum(moves) < long * math.fsum(map(abs, moves)))
 
 
-def index_filter(spot, times, i, side):
+def index_filter(spot, times, i, side, *, weighted=False):
     if any(t not in spot for t in times[-11:]):
         return "missing index candles"
     direction = 1 if side == "CE" else -1
     prices = [spot[t][3] for t in times[-11:]]
     end = (i + 1) // 5 * 5 - 1
-    if (direction * (prices[-1] - prices[-2]) <= 0 or
-            direction * (spot[times[end]][3] - spot[times[end-5]][3]) <= 0):
+    one = direction * (prices[-1] - prices[-2])
+    five = direction * (spot[times[end]][3] - spot[times[end-5]][3])
+    if weighted:
+        # Replay variant: 40% latest minute, 35% completed five-minute move,
+        # 25% latest three-minute move. Require 65% directional support.
+        three = direction * (prices[-1] - prices[-4])
+        if 40*(one > 0) + 35*(five > 0) + 25*(three > 0) < 65:
+            return "weighted trend below 65"
+    elif one <= 0 or five <= 0:
         return "1m and 5m trends disagree"
     index_bars = [spot[t] for t in times[-11:]]
     if sideways_market(index_bars, direction, times[-1] + MINUTE):
@@ -197,14 +226,15 @@ def index_filter(spot, times, i, side):
     return None
 
 
-def entry_filter(spot, option, start, i, side, indicators=None, *, setup=None):
+def entry_filter(spot, option, start, i, side, indicators=None, *, setup=None,
+                 weighted=False, rsi_range=(55, 80)):
     """Return a rejection reason using only completed regular-session minutes."""
     # A new move only needs the recent premium history for RSI and rolling VWAP.
     times = [start + k * MINUTE for k in range(i-14 if setup else 0, i + 1)]
     volume = getattr(option, "volume", {})
     if any(t not in option or t not in volume for t in times):
         return "missing option volume or candles"
-    reason = None if setup else index_filter(spot, times, i, side)
+    reason = None if setup else index_filter(spot, times, i, side, weighted=weighted)
     if reason:
         return reason
     bars = [option[t] for t in times]
@@ -217,8 +247,9 @@ def entry_filter(spot, option, start, i, side, indicators=None, *, setup=None):
         return "option below VWAP"
     moves = [b[3]-a[3] for a, b in zip(bars[-15:-1], bars[-14:])]
     change = math.fsum(abs(x) for x in moves)
-    if not change or not 55 <= 100 * math.fsum(max(x, 0) for x in moves) / change <= 80:
-        return "option RSI outside 55-80"
+    lower, upper = rsi_range
+    if not change or not lower <= 100 * math.fsum(max(x, 0) for x in moves) / change <= upper:
+        return f"option RSI outside {lower}-{upper}"
     if indicators is not None:
         mean_volume = math.fsum(volumes[-6:-1]) / 5
         indicators.update(relative_volume=volumes[-1]/mean_volume if mean_volume else 0,
@@ -244,7 +275,9 @@ def momentum_exit(recent, held, review, breakeven):
     return None
 
 
-def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False):
+def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False, replay_cache=None, paced=False):
+    if paced and (not rolling or independent_replay):
+        raise ValueError("Session targets require a shared rolling portfolio")
     if independent_replay and (as_of is not None or not rolling):
         raise ValueError("Independent strike comparisons require offline rolling replay")
     """With as_of, use only closed bars for signals and allow an unfinished trade."""
@@ -260,8 +293,10 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
             raise ValueError("Strategies require full-day rolling paper mode")
     strategy_events = None
     if set(strategies) - {"rolling"}:
-        from signal_strategies import NAMES, events as strategy_events
+        from signal_strategies import NAMES, RESEARCH, events as strategy_events
         unknown = set(strategies) - set(NAMES)
+        if as_of is None and paced:
+            unknown.difference_update(RESEARCH)
         if unknown:
             raise ValueError("Unknown strategies: " + ", ".join(sorted(unknown)))
     index_plan = rupee_exits and scalp is None
@@ -296,6 +331,10 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
         last_minute = (last_spot - start) // MINUTE
         if last_minute < SESSION_MINUTES - 1:
             scan_end = min(SCAN_END, max(MORNING_END, last_minute - 10))
+
+    if paced:
+        # Signal candle i fills on the following minute. Keep exits running.
+        scan_end = min(scan_end, PAPER_SESSIONS[-1][1] - 1)
 
     def bar(series, i):
         t = start + i * MINUTE
@@ -381,7 +420,7 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
             return dict(status="Breakout detected. Waiting for option opening price", side=side)
         entry = bar(option, i + 1)[0] + slip
         if enhanced:
-            entry = max(entry, metadata["ask"] + slip)
+            entry = round(max(entry, metadata["ask"] + slip), 8)
         # Reserve the purchase against cash. Only planned stop risk consumes
         # the index loss allowance at entry. Realized losses can exceed it on gaps.
         exposure = entry * lot + fees
@@ -405,7 +444,7 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
         identity = name, entry_time-MINUTE, side, metadata.get("strike")
         new_plan = False
         if rolling:
-            new_plan = scan is None or scan.risk_plans.get(identity) == RISK_PLAN
+            new_plan = paced or scan is None or scan.risk_plans.get(identity) == RISK_PLAN
             strategy = metadata["strategy_version"].removesuffix("-v1")
             profile = (PROFILES if new_plan else LEGACY_PROFILES)[strategy]
             metadata.update(loss_inr=profile["loss"], target_inr=profile["gain"],
@@ -571,7 +610,7 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                 if as_of is not None and start + j * MINUTE not in option and as_of < start + (j+1)*MINUTE:
                     return dict(trade, status="Timeout reached. Waiting for exit price")
                 price, reason = bar(option, j)[0], "timeout"
-        exit_price = max(0, price - slip)
+        exit_price = round(max(0, price - slip), 8)
         net = round((exit_price - entry) * lot - fees, 8)
         return dict(trade, exit_bar=start + j * MINUTE, exit=exit_price,
                     reason=reason, net_inr=net, ending_inr=cash + net)
@@ -582,6 +621,42 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
     portfolio = Session()
     used = set()
     i = opening_minutes
+    # Only the live monitor opts into checkpointing. Recompute raw window counts
+    # from the current feed, but resume trade selection after the settled prefix.
+    caching = (replay_cache is not None and rolling and scan is not None and as_of is not None
+               and not any(day.incomplete_windows for day in days.values()))
+    if caching:
+        signature = (start, paced, active_from, fees, slip, capital, daily_loss, strategies,
+                     dynamic_exits, confirmed, momentum,
+                     tuple((n, scan.sources[n][:2], inputs[3]) for n, inputs in instruments.items()))
+        if replay_cache.get("key") == signature and replay_cache["through"] <= as_of:
+            i, streak, resume, orb_done, last_fire, saved = deepcopy(replay_cache["state"])
+            for name, (trades, skipped, checks, note) in saved.items():
+                day = days[name]
+                day.trades, day.skipped, day.option_checks, day.watch_note = trades, skipped, checks, note
+            portfolio.trades = sorted((t for day in days.values() for t in day.trades),
+                                      key=lambda t: t["signal_no"])
+            used = {t["window"] for t in portfolio.trades}
+            scan.loaded.update(replay_cache["charts"])
+            if replay_cache.get("halt"):
+                for session in days.values():
+                    session.status = replay_cache["halt"]
+                return days
+        else:
+            replay_cache.clear()
+
+    def checkpoint(next_minute, halt=""):
+        saved = {n:(d.trades, d.skipped, d.option_checks, d.watch_note) for n,d in days.items()}
+        charts = {}
+        for n, d in days.items():
+            if d.trades:
+                last = d.trades[-1]
+                key = n, last["side"], last["strike"]
+                if key in scan.loaded:
+                    charts[key] = scan.loaded[key]
+        replay_cache.update(key=signature, through=as_of, charts=charts,
+                            halt=halt, state=deepcopy((next_minute, streak, resume, orb_done, last_fire, saved)))
+
     while i < scan_end:
         window = next(n for n, (first, end) in enumerate(WINDOWS) if first <= i < end)
         if as_of is not None and as_of < start + (i + 1) * MINUTE:
@@ -594,10 +669,17 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                     if i in watches[name] and watches[name][i].minute >= resume:
                         event = watches[name][i]
                         day.watch = event.side, start + (event.minute+1)*MINUTE
-                        if scan:
-                            day.watch_strike = scan.watch_strike(name, day.watch[1], event.side,
-                                min(capital + portfolio.net, MAX_PURCHASE if index_plan else daily_loss - portfolio.losses), fees, slip)
                         day.watch_note = f"{event.period}m {event.side} break. Watching {event.level:,.2f} for a retest."
+                        if scan:
+                            # Refresh the watch only. Confirmed entries still use their own minute.
+                            minute = day.watch[1] - MINUTE
+                            latest = scan.latest.get(name)
+                            if latest and latest == as_of.replace(second=0, microsecond=0):
+                                minute = latest
+                            day.watch_strike = scan.watch_strike(name, minute+MINUTE, event.side,
+                                min(capital + portfolio.net, MAX_PURCHASE), fees, slip)
+                            if day.watch_strike is None:
+                                day.watch_note += " " + scan.rejection(name, minute, event.side)
                         day.status = "Waiting for momentum or a retest"
                     else:
                         history = [instruments[name][0].get(start+k*MINUTE) for k in range(i-15, i)]
@@ -725,6 +807,9 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                                                 side=side, net_inr=0, ending_inr=capital+portfolio.net))
                         continue
                 ideas = [(side, boundary, None, None, {})]
+            if paced and len(portfolio.trades) >= entry_budget(i+1):
+                day.status = "Session allocation filled"
+                continue
             for side, boundary, setup, context, pre_meta in ideas:
                 day.option_checks.append((window, side))
                 options = (scan.choices(name, start+i*MINUTE, side) if scan else
@@ -762,15 +847,15 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                     candidates.append((name, side, option, units, metadata))
                 if not options or len(reasons) == len(options):
                     reason = reasons[0] if reasons else "no spread and premium match"
+                    if not options and rolling and scan:
+                        reason = scan.rejection(name, start+i*MINUTE, side)
                     if enhanced:
                         if not rolling and any(r.startswith("Waiting") for r in reasons) and i-first < 5:
                             pending[name] = first, side, window
                         day.watch_note = f"{side} setup skipped. {reason}."
                     day.skipped.append(dict(status="Skipped: " + reason, window=window,
                                             side=side, net_inr=0, ending_inr=capital+portfolio.net))
-        candidates.sort(key=lambda c: (-c[-1].get("score", 0), -c[-1].get("flow_score", 0),
-                                       c[-1].get("ask", 0)-c[-1].get("bid", 0),
-                                       c[-1].get("strike", 0)))
+        candidates.sort(key=lambda candidate: candidate_rank(candidate, paced))
         for name, side, option, lot, metadata in candidates:
             day = days[name]
             result = evaluate(i, side, option, lot, capital + portfolio.net,
@@ -805,6 +890,8 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                         session.status = halt
                     if "exit" not in result:
                         day.status = result["status"]
+                    elif caching:
+                        checkpoint(scan_end, halt)
                     return days
                 if "exit" in result:
                     armed = dict.fromkeys(instruments, False)
@@ -820,6 +907,11 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
             day.status = result["status"]
             return days
         i += 1
+        if caching and (i == limit or i % 30 == 0 or (portfolio.trades and
+                portfolio.trades[-1].get("exit_bar") == start+(i-1)*MINUTE)):
+            # Open positions and waiting-for-price branches return before this point.
+            # Keep their signal minute eligible for the next tick or candle.
+            checkpoint(i)
     return days
 
 

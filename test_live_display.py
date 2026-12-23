@@ -51,6 +51,17 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(check(self.now.replace(hour=7))["quote_status"], "Before market")
         self.assertEqual(check(self.now+timedelta(seconds=8))["quote_status"], "Awaiting fresh quotes")
 
+    def test_slow_analysis_keeps_prices_live_without_replaying_alerts(self):
+        body = json.dumps(dict(self.data, time="cached", alerts=[{"kind":"entry"}]))
+        result = json.loads(dashboard_response(body, self.seeds, self.flow, self.now, stale=True))
+        self.assertEqual(result["poll_seconds"], 1)
+        self.assertEqual(result["indices"]["NIFTY"]["price"], "25,001.00")
+        self.assertEqual(result["signal_status"], "Previous signals only")
+        self.assertFalse(result["alerts"])
+        recovered = json.loads(dashboard_response(body, self.seeds, self.flow, self.now))
+        self.assertEqual(recovered["signal_status"], "")
+        self.assertTrue(recovered["alerts"])
+
     def test_render_without_mutating_history(self):
         original = deepcopy(self.seeds)
         live_display(self.data, self.seeds, self.flow, self.now)

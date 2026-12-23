@@ -6,7 +6,7 @@
 *{box-sizing:border-box}[hidden]{display:none!important}
 :root{--ink:#162442;--muted:#55657d;--line:#e1e6ef;--blue:#2854c7;--green:#04745b;--red:#bb3549;--pad:15px}
 body{margin:0;background:#f2f5fa;color:var(--ink);font:14px/1.32 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
-nav,.bar,main,footer{width:min(1260px,96%);margin:auto}
+nav,.bar,main,footer{width:100%;margin:auto}
 header{background:#12203d;color:#fff}
 nav,.bar,.row,.switch,.facts,.metrics,.mini,.brand,.info{display:flex;align-items:center;gap:10px}
 nav,.bar,.row,.facts{justify-content:space-between}
@@ -76,7 +76,6 @@ body{overflow-wrap:anywhere}
 }
 @media(max-width:700px){
   main{grid-template-columns:minmax(0,1fr)}
-  nav,.bar,main,footer{width:calc(100% - 20px)}
   .bar{position:sticky;top:0;z-index:1;background:#f2f5fa}
   .brand{font-size:15px;gap:5px}.brand svg{width:22px}
   .info{flex-direction:column;align-items:end;gap:2px}
@@ -332,7 +331,9 @@ details.chain summary:after,details.chain .nearest{color:#adb0b8}
 .chain .oi i+i{left:51%;background:#08b58a}
 .chain .chain-scroll table tr.spot-line td{padding:0;text-align:center;background:linear-gradient(#eee,#eee) center/100% 2px no-repeat}
 .chain .spot-line span{display:inline-block;border-radius:20px;padding:2px 16px;background:#f3f4f6;color:#111319;font:650 12px/1.4 system-ui;white-space:pre}
-.desk{width:min(1260px,96%);margin:auto;display:grid;grid-template-columns:minmax(0,1fr) clamp(310px,33vw,430px);column-gap:14px;align-items:start;grid-template-rows:auto auto 1fr}
+nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
+.desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,32%);column-gap:10px;align-items:start;grid-template-rows:auto auto 1fr}
+.desk .chart svg{max-height:none}
 .desk main{display:contents}
 .desk .bar,.desk .overview,.desk article{grid-column:1;min-width:0}
 .desk .bar,.overview .alert-strip,.overview .windows,.overview .hits,.overview #breakdown-time,.overview #report-status{width:100%}
@@ -343,7 +344,7 @@ details.chain summary:after,details.chain .nearest{color:#adb0b8}
  .overview .windows{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:700px){
- .desk{width:calc(100% - 20px);grid-template-columns:minmax(0,1fr)}
+ .desk{grid-template-columns:minmax(0,1fr)}
  .desk aside{grid-column:1;grid-row:2;position:static;margin:0 0 8px}
  .desk .chain-scroll{max-height:65dvh}
  .overview .windows{grid-template-columns:repeat(5,minmax(0,1fr))}
@@ -407,7 +408,7 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 .hits .signal-grid tbody tr[class] td:nth-child(n){background:var(--fill);color:var(--text);border-bottom:2px solid white}
 .hits .signal-grid tbody td:first-child{box-shadow:inset 3px 0 var(--accent)}
 .hits .signal-grid tbody td:is(:nth-child(9),:last-child){font-weight:750}
-#stale{padding:7px;text-align:center;color:#7a3005;background:#ffebc1;font-weight:700}
+.info time[data-paused]{color:#ffcf83;font-weight:700}
 .desk.mini-market .overview,.mini-market .total,body:has(.mini-market) .report-controls,body:has(.mini-market) footer{display:none}
 .mini-market article{grid-row:2}
 #mini-paper{container-type:inline-size;width:100%;min-width:0;margin:8px 0;border:1px solid var(--line);border-radius:9px;padding:9px;font-variant-numeric:tabular-nums}
@@ -451,7 +452,6 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 @media(max-width:370px){.desk .switch button{font-size:10px}.desk .switch button strong{font-size:12px}}
 </style></head>
 <body data-live>
-<div id="stale" role="alert" hidden>Market data delayed. Displayed signals may be stale. Retrying automatically.</div>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
 <div class="info"><small>READ ONLY · PAPER SIGNALS</small><time>Requested @TIME</time><small id="journal">@JOURNAL</small>
 <small id="power-status" title="While the server runs, the display can turn off. Manual sleep suspends monitoring.">@POWER_STATUS</small>
@@ -473,7 +473,7 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
 <strong id="alert-message" role="status">@ALERTS</strong>
 </div>
-<ol class="windows" aria-label="Ten paper signal windows in IST">@WINDOWS</ol>
+<ol class="windows" aria-label="Paper trade targets and breakout monitoring windows in IST">@WINDOWS</ol>
 <div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link" title="Demo returns to live at 08:57 local time">Test data</a><a href="/" class="return-link" title="Automatically returns at 08:57 local time">Back to live</a></div>
 <time id="breakdown-time" @BREAKDOWN_HIDDEN></time>
 <div id="report-status" role="status" hidden></div>
@@ -497,7 +497,7 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 </div>
 <footer><details><summary>Risk limits · @CAPITAL · ₹@BUDGET daily loss budget</summary>
 <p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring during open trades. The signal candle determines the window. The daily goal is ten qualifying entries across both indices. Multiple entries may occur in one window after earlier trades close and any cooldown ends. Cards show the latest entry and total count.</p>
-<p>Monitor from 09:00 IST. Use the first 15 candles for history, then recalculate 5, 10 and 15 minute highs and lows on every close. Strong moves can enter directly. Weaker breaks need a retest in the same window. Entries require confirmation after 09:20 IST and end at 15:26 IST. One lot at a time, up to ten setups across both indices. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. The scanner pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
+<p>Monitor from 09:00 IST. Use the first 15 candles for history, then recalculate 5, 10 and 15 minute highs and lows on every close. Strong moves can enter directly. Weaker breaks need a retest in the same window. From 24 Dec 2026, the five session targets are 3, 2, 1, 2 and 2 qualified entries across both indices. Unused slots carry forward until 15:20 IST. One lot at a time. The ten breakout windows below the targets track activity separately. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. The scanner pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
 Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
 Experimental paper trades · Win probability unknown · Checks for updates every 5 seconds. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
 <script>
@@ -656,6 +656,12 @@ function updateFragment(node, html) {
     if (node.lastMarkup === html) return;
     const copy = node.cloneNode(false);
     copy.innerHTML = html;
+    if (node.classList.contains('windows')) {
+        [...node.children].forEach((row, index) => {
+            const next = copy.children[index]?.querySelector('details.counts');
+            if (next && row.querySelector('details.counts[open]')) next.open = true;
+        });
+    }
     if (!node.isEqualNode(copy)) node.replaceChildren(...copy.childNodes);
     node.lastMarkup = html;
 }
@@ -756,7 +762,7 @@ function updatePrice(label, price) {
 }
 function applySnapshot(data) {
     soundButton.title = 'Test sound (' + data.sound + ')';
-    const message = data.alerts.map(e => e.text).join(' / ') || 'No active paper setup';
+    const message = data.alerts.map(e => e.text).join(' / ') || data.signal_status || 'No active paper setup';
     const indicator = document.getElementById('alert-message');
     if (indicator.textContent !== message) {
         indicator.textContent = message;
@@ -770,7 +776,11 @@ function applySnapshot(data) {
         if (viewingLive) reportDate.value = data.day;
     }
     const clock = document.querySelector('.info time');
+    clock.toggleAttribute('data-paused', Boolean(data.signal_status) || data.quote_status === 'Awaiting fresh quotes');
     clock.textContent = data.quote_status + ' · Checked ' + data.time.slice(-12);
+    if (data.signal_status && data.signal_time !== 'Pending') {
+        clock.textContent += ' · Signals as of ' + data.signal_time;
+    }
     document.getElementById('journal').textContent = data.journal;
     document.getElementById('power-status').textContent = data.power || '';
     showTotals(data.total);
@@ -806,23 +816,26 @@ async function poll() {
     if (document.hidden || pendingPoll) return;
     const started = performance.now();
     let interval = 5000;
-    const warning = document.getElementById('stale');
+    const clock = document.querySelector('.info time');
     const request = new AbortController();
     pendingPoll = request;
-    const timeout = setTimeout(() => {
-        request.abort();
-        warning.hidden = false;
-    }, 8000);
+    const timeout = setTimeout(() => request.abort(), 8000);
     try {
         const response = await fetch('/api/dashboard', {cache: 'no-store', signal: request.signal});
         if (!response.ok) throw new Error('Update failed');
         const data = await response.json();
         if (request.signal.aborted) return;
         if (!data.loading) applySnapshot(data);
-        warning.hidden = response.headers.get('X-Snapshot-Stale') !== '1';
+        const overdue = response.headers.get('X-Snapshot-Stale') === '1';
         if (data.poll_seconds) interval = data.poll_seconds * 1000;
+        // A tab returning after a long pause may have just started a refresh.
+        if (overdue) interval = Math.min(interval, 5000);
     } catch {
-        if (!request.signal.aborted) warning.hidden = false;
+        clock.setAttribute('data-paused', '');
+        clock.textContent = 'Reconnecting · Last snapshot only';
+        const indicator = document.getElementById('alert-message');
+        indicator.textContent = 'Live updates paused';
+        indicator.parentElement.dataset.kind = '';
     } finally {
         clearTimeout(timeout);
         if (pendingPoll === request) pendingPoll = null;

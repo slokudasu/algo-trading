@@ -1,5 +1,6 @@
 ﻿"""Optional MySQL persistence for paper breakdowns. All times use IST."""
 import json
+import math
 import os
 from datetime import datetime
 from decimal import Decimal
@@ -176,7 +177,10 @@ def write_signals(cur, rows):
     cur.execute(f"SELECT sl_no,signal_no,index_name,option_side,expiry,strike_price,lot_size,"
                 f"trades_json,as_of_ist FROM {TABLE} WHERE feed='paper' AND trade_date=%s "
                 "AND entry_count>0 FOR UPDATE", (rows[0][1],))
-    existing = {r[1]: r for r in cur.fetchall()}
+    saved = cur.fetchall()
+    existing = {r[1]: r for r in saved}
+    if len(saved) != len(existing):
+        raise JournalError("Duplicate signal numbers in journal. Original entries retained.")
     ordered = sorted(rows, key=lambda r: json.loads(r[-2])[0]["signal_no"])
     for number, row in enumerate(ordered, 1):
         trade = json.loads(row[-2])[0]
@@ -190,12 +194,15 @@ def write_signals(cur, rows):
                         + ",".join(["%s"]*(len(COLUMNS)+1)) + ")", (*row, number))
             continue
         prior = json.loads(old[-2])[0]
-        if (tuple(old[2:7]) != tuple(row[2:7]) or
-                any(trade[k] != prior[k] for k in ("entry_bar", "entry", "stop", "initial_target"))):
+        # MySQL JSON can normalize a binary float (48.449999999999996 -> 48.45).
+        # Allow only arithmetic noise, far below one price tick.
+        if (tuple(old[2:7]) != tuple(row[2:7]) or trade["entry_bar"] != prior["entry_bar"] or
+                any(not math.isclose(trade[k], prior[k], rel_tol=0, abs_tol=1e-9)
+                    for k in ("entry", "stop", "initial_target"))):
             raise JournalError("Signal identity changed during replay. Original entry retained.")
         if old[-1] > row[-1] or prior == trade or "exit" in prior:
             continue
-        if trade["active_stop"] < prior["active_stop"]:
+        if trade["active_stop"] < prior["active_stop"] - 1e-9:
             raise JournalError("Cannot loosen a saved trailing stop.")
         cur.execute(f"UPDATE {TABLE} SET " + ",".join(f"{field}=%s" for field in COLUMNS[8:])
                     + " WHERE sl_no=%s", (*row[8:], old[0]))
@@ -269,12 +276,19 @@ class Journal:
         rows = breakdown_rows(feed, now, sessions, contracts)
         if not rows:
             return
+        # Skip only identical, successfully committed paper snapshots. Ignore the
+        # request time, which changes even when the positions have not changed.
+        fingerprint = tuple(row[:-1] for row in rows)
+        if feed == "paper" and fingerprint == getattr(self, "_committed", None):
+            return
         def write(cur):
             if feed == "paper":
                 return write_signals(cur, rows)
             for row in rows:
                 cur.execute(UPSERT, row)
         self._run(write)
+        if feed == "paper":
+            self._committed = fingerprint
 
     def load(self, feed, day):
         def read(cur):

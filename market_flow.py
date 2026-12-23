@@ -1,6 +1,6 @@
 """Sampled Upstox full-depth flow. Signed trade volume is an estimate."""
 from collections import deque
-from live_quotes import ExitTape, Kite, quote
+from live_quotes import ExitTape, Kite, quote, reconnect_delay
 from datetime import timedelta
 from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
@@ -177,6 +177,7 @@ class LiveFlow:
             return self.indices.copy(), self.prices.copy()
 
     def run(self):
+        failures = 0
         while not self.stop.is_set():
             try:
                 url = self.market._get("/v3/feed/market-data-feed/authorize")["authorized_redirect_uri"]
@@ -197,6 +198,7 @@ class LiveFlow:
                         if not frame.feeds:
                             continue
                         self.ingest(frame)
+                        failures = 0
             except Exception as error:
                 # WebSocket exceptions may contain a signed URL. Never log it.
                 with self.lock:
@@ -205,7 +207,8 @@ class LiveFlow:
                     for book in self.books.values():
                         book.last = None
                 self.status = "Reconnecting (" + type(error).__name__ + ")"
-                self.stop.wait(10)
+                self.stop.wait(reconnect_delay(failures))
+                failures += 1
 
     def checkpoint(self, keys):
         with self.lock:

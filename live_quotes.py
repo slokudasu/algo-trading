@@ -19,10 +19,28 @@ def quote(ms, bid, ask, bq, aq, price, traded, oi):
                 ltp=price, traded=traded, oi=oi)
 
 
+def quote_issue(q, now):
+    if not q:
+        return "missing quote"
+    if q.get("issue"):
+        return q["issue"]
+    if now < max(q["ms"], q["traded"]):
+        return "future quote timestamp"
+    if now-q["ms"] > 5000:
+        return "quote older than 5s"
+    if now-q["traded"] > 15000:
+        return "last trade older than 15s"
+    if not 0 < q["bid_price"] < q["ask_price"] < math.inf:
+        return "missing or crossed bid/ask"
+    if min(q["bid_qty"], q["ask_qty"]) <= 0:
+        return "no bid/ask quantity"
+    if not 0 < q["ltp"] < math.inf:
+        return "invalid last price"
+    return None
+
+
 def fresh(q, now):
-    return bool(q and 0 <= now-q["ms"] <= 5000 and 0 <= now-q["traded"] <= 15000
-                and 0 < q["bid_price"] < q["ask_price"] < math.inf
-                and min(q["bid_qty"], q["ask_qty"]) > 0 and 0 < q["ltp"] < math.inf)
+    return quote_issue(q, now) is None
 
 
 def choose(up, kite, rest, now):
@@ -115,6 +133,10 @@ class ExitTape:
             return mark, None
 
 
+def reconnect_delay(failures):
+    return min(15, 2 ** min(failures, 4))
+
+
 class Kite:
     def __init__(self, stop, tape=None):
         self.tape = tape
@@ -151,6 +173,7 @@ class Kite:
         return mapping
 
     def run(self):
+        failures = 0
         mapping = {}
         while not self.stop.is_set():
             try:
@@ -175,11 +198,13 @@ class Kite:
                                     if self.tape:
                                         self.tape.push(tokens[token], q["ms"], q["traded"], q["ltp"], backup=True)
                                     self.status = "Live"
+                                    failures = 0
             except Exception as exc:
                 self.status = "Reconnecting (" + type(exc).__name__ + ")"
                 with self.lock:
                     self.latest.clear()
-                self.stop.wait(15)
+                self.stop.wait(reconnect_delay(failures))
+                failures += 1
 
 
 def apply_quotes(rows, keys, stream, kite, rest, now):
@@ -196,6 +221,9 @@ def apply_quotes(rows, keys, stream, kite, rest, now):
                 data.update(q)
             else:
                 data.update(bid_price=0, ask_price=0, bid_qty=0, ask_qty=0)
+                latest = rest.get(key) or stream.get(key, {}).get("quote") or kite.get(key)
+                data["quote_issue"] = ("broker prices disagree" if source == "disagreement"
+                                       else quote_issue(latest, now))
             data["source"] = source
             row[field] = {**(row.get(field) or {}), "market_data": data}
     return dict(counts)
