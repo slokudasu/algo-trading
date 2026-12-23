@@ -22,6 +22,37 @@ def contract(strike, side="CE"):
 
 
 class ChainTests(unittest.TestCase):
+    def test_purchase_cap_includes_fees_and_slippage(self):
+        from datetime import datetime
+        stamp = datetime(2026,12,23,12,20)
+        with tempfile.TemporaryDirectory() as folder:
+            scan = StrikeScan(Path(folder), None, stamp.date())
+            contracts = [contract(k) for k in (25350,25400)]
+            for ask, count in [(100,1),(153.20,1),(183.95,1),(184.00,0)]:
+                picks = scan.record("NIFTY",stamp.date(),25400,(),
+                                    [row(25350,ask-.05,ask)],contracts,stamp,40,.05,spot=25400)
+                self.assertEqual(len(picks["CE"]),count)
+
+    def test_call_below_put_above_atm_with_no_distant_fallback(self):
+        from datetime import datetime
+        stamp = datetime(2026,12,23,10,0)
+        strikes = [24850,24900,24950,25000,25050]
+        contracts = [contract(k,s) for k in strikes for s in ("CE","PE")]
+        with tempfile.TemporaryDirectory() as folder:
+            scan = StrikeScan(Path(folder), None, stamp.date())
+            def select(t, spot, rows):
+                return scan.record("NIFTY",stamp.date(),24850,(),rows,contracts,t,40,.05,spot=spot)
+            rows = [row(k) for k in strikes]
+            first = select(stamp,25010,rows)
+            self.assertEqual([q[0] for q in first["CE"]], [24950])
+            self.assertEqual([q[0] for q in first["PE"]], [25050])
+            second = select(stamp+MINUTE,25040,rows)
+            self.assertEqual([q[0] for q in second["CE"]], [25000])
+            self.assertEqual(second["PE"], [])
+            self.assertEqual(select(stamp+2*MINUTE,25010,[row(24850),row(25000)]),
+                             {"CE": [], "PE": []})
+            self.assertEqual(scan.choices("NIFTY",stamp+3*MINUTE,"CE"), [])
+
     def test_index_move(self):
         from unittest.mock import Mock
         from upstox_dashboard import Market, INDEX, INDICES

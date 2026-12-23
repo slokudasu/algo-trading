@@ -1,0 +1,83 @@
+from copy import deepcopy
+from datetime import datetime, timedelta
+import unittest
+import json
+
+from market_flow import Book, LiveFlow
+from upstox_dashboard import IST, INDEX, live_display, dashboard_response
+from upstox_flow_pb2 import FeedResponse
+
+
+class DisplayTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 23, 10, 15, 10, tzinfo=IST)
+        self.ms = int(self.now.timestamp()*1000)
+        self.flow = LiveFlow(None)
+        self.flow.day = self.now.date()
+        self.flow.books = {INDEX:Book(), "opt":Book()}
+        self.frame = FeedResponse(currentTs=self.ms, type=1)
+        self.index = self.frame.feeds[INDEX].fullFeed.indexFF
+        self.index.ltpc.ltp = 25001
+        self.index.marketOHLC.ohlc.add(interval="I1", ts=self.ms-10000,
+                                      open=25000, low=24999, high=25002)
+        opt = self.frame.feeds["opt"].fullFeed.marketFF
+        opt.ltpc.ltp = 26.75
+        opt.oi = 250
+        self.flow.ingest(FeedResponse.FromString(self.frame.SerializeToString()))
+        self.data = {"indices":{"NIFTY":dict(signal="Confirmed", price="old", chart="old")}}
+        rows = [dict(strike_price=25000, call_options=dict(market_data=dict(ltp=25)))]
+        prev = self.now.replace(second=0)-timedelta(minutes=1)
+        self.seeds = {"NIFTY":(rows, {(25000,"CE"):"opt"}, 25000, 24980, (),
+                               {prev:(25000,25001,24998,24999)}, (25000,"CE"), {prev:(25,26,24,25)})}
+
+    def test_checks_refresh_independently_of_signal_snapshot(self):
+        body = json.dumps(dict(self.data, time="cached"))
+        def check(now):
+            return json.loads(dashboard_response(body, self.seeds, self.flow, now))
+        first = check(self.now)
+        self.index.ltpc.ltp = 25005
+        self.frame.currentTs += 1000
+        self.flow.ingest(self.frame)
+        second = check(self.now+timedelta(seconds=1))
+        self.assertNotEqual(first["time"], second["time"])
+        self.assertEqual(second["signal_time"], "cached")
+        self.assertEqual(second["quote_status"], "Streaming")
+        self.assertEqual(second["poll_seconds"], 1)
+        self.assertEqual(check(self.now.replace(hour=7))["poll_seconds"], 60)
+        self.assertEqual(check(self.now.replace(hour=16))["poll_seconds"], 60)
+        self.assertEqual(check(self.now.replace(hour=9, minute=5))["poll_seconds"], 5)
+        self.assertEqual(check(self.now+timedelta(seconds=8))["poll_seconds"], 5)
+        self.assertEqual(second["indices"]["NIFTY"]["price"], "25,005.00")
+        self.assertEqual(check(self.now.replace(hour=7))["quote_status"], "Before market")
+        self.assertEqual(check(self.now+timedelta(seconds=8))["quote_status"], "Awaiting fresh quotes")
+
+    def test_render_without_mutating_history(self):
+        original = deepcopy(self.seeds)
+        live_display(self.data, self.seeds, self.flow, self.now)
+        item = self.data["indices"]["NIFTY"]
+        self.assertEqual(item["price"], "25,001.00")
+        self.assertIn("26.75", item["chain"])
+        self.assertIn("Streaming quote", item["chain"])
+        self.assertIn("Confirmed", item["signal"])
+        self.assertIn("CE premium", item["signal"])
+        self.assertIn("forming", item["chart"])
+        self.assertEqual(self.seeds, original)
+
+    def test_expired_ticks(self):
+        live_display(self.data, self.seeds, self.flow, self.now+timedelta(seconds=6))
+        item = self.data["indices"]["NIFTY"]
+        self.assertEqual(item["chart"], "old")
+        self.assertEqual(item["live"]["fresh_options"], 0)
+        self.assertNotIn("Streaming quote", item["chain"])
+
+    def test_rollover_and_out_of_order(self):
+        self.index.ltpc.ltp = 25004
+        self.frame.currentTs += 1000
+        self.flow.ingest(self.frame)
+        self.assertEqual(self.flow.indices[INDEX][1], (25000,25004,24999,25004))
+        self.frame.currentTs += 60000
+        self.flow.ingest(self.frame)
+        self.frame.currentTs -= 3000
+        self.index.ltpc.ltp = 23000
+        self.flow.ingest(self.frame)
+        self.assertEqual(self.flow.indices[INDEX][1], (25004,)*4)

@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x11upstox_flow.proto\x12\x0cpaper.upstox\".\n\x05Trade\x12\x0b\n\x03ltp\x18\x01 \x01(\x01\x12\x0b\n\x03ltt\x18\x02 \x01(\x03\x12\x0b\n\x03ltq\x18\x03 \x01(\x03\"?\n\x05Quote\x12\x0c\n\x04\x62idQ\x18\x01 \x01(\x03\x12\x0c\n\x04\x62idP\x18\x02 \x01(\x01\x12\x0c\n\x04\x61skQ\x18\x03 \x01(\x03\x12\x0c\n\x04\x61skP\x18\x04 \x01(\x01\"1\n\x05\x44\x65pth\x12(\n\x0b\x62idAskQuote\x18\x01 \x03(\x0b\x32\x13.paper.upstox.Quote\"n\n\x06Market\x12!\n\x04ltpc\x18\x01 \x01(\x0b\x32\x13.paper.upstox.Trade\x12(\n\x0bmarketLevel\x18\x02 \x01(\x0b\x32\x13.paper.upstox.Depth\x12\x0b\n\x03vtt\x18\x06 \x01(\x03\x12\n\n\x02oi\x18\x07 \x01(\x01\".\n\x04\x46ull\x12&\n\x08marketFF\x18\x01 \x01(\x0b\x32\x14.paper.upstox.Market\",\n\x04\x46\x65\x65\x64\x12$\n\x08\x66ullFeed\x18\x02 \x01(\x0b\x32\x12.paper.upstox.Full\"\xa7\x01\n\x0c\x46\x65\x65\x64Response\x12\x0c\n\x04type\x18\x01 \x01(\x05\x12\x34\n\x05\x66\x65\x65\x64s\x18\x02 \x03(\x0b\x32%.paper.upstox.FeedResponse.FeedsEntry\x12\x11\n\tcurrentTs\x18\x03 \x01(\x03\x1a@\n\nFeedsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12!\n\x05value\x18\x02 \x01(\x0b\x32\x12.paper.upstox.Feed:\x02\x38\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x11upstox_flow.proto\x12\x0cpaper.upstox\".\n\x05Trade\x12\x0b\n\x03ltp\x18\x01 \x01(\x01\x12\x0b\n\x03ltt\x18\x02 \x01(\x03\x12\x0b\n\x03ltq\x18\x03 \x01(\x03\"?\n\x05Quote\x12\x0c\n\x04\x62idQ\x18\x01 \x01(\x03\x12\x0c\n\x04\x62idP\x18\x02 \x01(\x01\x12\x0c\n\x04\x61skQ\x18\x03 \x01(\x03\x12\x0c\n\x04\x61skP\x18\x04 \x01(\x01\"1\n\x05\x44\x65pth\x12(\n\x0b\x62idAskQuote\x18\x01 \x03(\x0b\x32\x13.paper.upstox.Quote\"\x96\x01\n\x06Market\x12!\n\x04ltpc\x18\x01 \x01(\x0b\x32\x13.paper.upstox.Trade\x12(\n\x0bmarketLevel\x18\x02 \x01(\x0b\x32\x13.paper.upstox.Depth\x12&\n\nmarketOHLC\x18\x04 \x01(\x0b\x32\x12.paper.upstox.OHLC\x12\x0b\n\x03vtt\x18\x06 \x01(\x03\x12\n\n\x02oi\x18\x07 \x01(\x01\"^\n\x06\x43\x61ndle\x12\x10\n\x08interval\x18\x01 \x01(\t\x12\x0c\n\x04open\x18\x02 \x01(\x01\x12\x0c\n\x04high\x18\x03 \x01(\x01\x12\x0b\n\x03low\x18\x04 \x01(\x01\x12\r\n\x05\x63lose\x18\x05 \x01(\x01\x12\n\n\x02ts\x18\x07 \x01(\x03\"*\n\x04OHLC\x12\"\n\x04ohlc\x18\x01 \x03(\x0b\x32\x14.paper.upstox.Candle\"R\n\x05Index\x12!\n\x04ltpc\x18\x01 \x01(\x0b\x32\x13.paper.upstox.Trade\x12&\n\nmarketOHLC\x18\x02 \x01(\x0b\x32\x12.paper.upstox.OHLC\"T\n\x04\x46ull\x12&\n\x08marketFF\x18\x01 \x01(\x0b\x32\x14.paper.upstox.Market\x12$\n\x07indexFF\x18\x02 \x01(\x0b\x32\x13.paper.upstox.Index\",\n\x04\x46\x65\x65\x64\x12$\n\x08\x66ullFeed\x18\x02 \x01(\x0b\x32\x12.paper.upstox.Full\"\xa7\x01\n\x0c\x46\x65\x65\x64Response\x12\x0c\n\x04type\x18\x01 \x01(\x05\x12\x34\n\x05\x66\x65\x65\x64s\x18\x02 \x03(\x0b\x32%.paper.upstox.FeedResponse.FeedsEntry\x12\x11\n\tcurrentTs\x18\x03 \x01(\x03\x1a@\n\nFeedsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12!\n\x05value\x18\x02 \x01(\x0b\x32\x12.paper.upstox.Feed:\x02\x38\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -39,14 +39,20 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_QUOTE']._serialized_end=146
   _globals['_DEPTH']._serialized_start=148
   _globals['_DEPTH']._serialized_end=197
-  _globals['_MARKET']._serialized_start=199
-  _globals['_MARKET']._serialized_end=309
-  _globals['_FULL']._serialized_start=311
-  _globals['_FULL']._serialized_end=357
-  _globals['_FEED']._serialized_start=359
-  _globals['_FEED']._serialized_end=403
-  _globals['_FEEDRESPONSE']._serialized_start=406
-  _globals['_FEEDRESPONSE']._serialized_end=573
-  _globals['_FEEDRESPONSE_FEEDSENTRY']._serialized_start=509
-  _globals['_FEEDRESPONSE_FEEDSENTRY']._serialized_end=573
+  _globals['_MARKET']._serialized_start=200
+  _globals['_MARKET']._serialized_end=350
+  _globals['_CANDLE']._serialized_start=352
+  _globals['_CANDLE']._serialized_end=446
+  _globals['_OHLC']._serialized_start=448
+  _globals['_OHLC']._serialized_end=490
+  _globals['_INDEX']._serialized_start=492
+  _globals['_INDEX']._serialized_end=574
+  _globals['_FULL']._serialized_start=576
+  _globals['_FULL']._serialized_end=660
+  _globals['_FEED']._serialized_start=662
+  _globals['_FEED']._serialized_end=706
+  _globals['_FEEDRESPONSE']._serialized_start=709
+  _globals['_FEEDRESPONSE']._serialized_end=876
+  _globals['_FEEDRESPONSE_FEEDSENTRY']._serialized_start=812
+  _globals['_FEEDRESPONSE_FEEDSENTRY']._serialized_end=876
 # @@protoc_insertion_point(module_scope)

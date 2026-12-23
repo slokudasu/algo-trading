@@ -42,6 +42,19 @@ def live_alerts(sessions, now):
                                text=f"Watch only | {contract} | {stamp:%H:%M} IST | {session.watch_note}".strip()))
         for trade in session.trades:
             if "exit" in trade:
+                closed = trade.get("exit_bar")
+                # Stop and target bars are stamped at their start, then confirmed at close.
+                if closed and 0 <= (now-closed).total_seconds() < 120:
+                    strike = f' {trade["strike"]:,.0f}' if "strike" in trade else ""
+                    reason = {"timeout": "Time exit", "reversal": "Momentum reversal",
+                              "stop": "Stop hit", "target": "Target hit",
+                              "trailing": "Trailing stop hit"}.get(trade.get("reason"), "Closed")
+                    if trade.get("session_close"):
+                        reason = "Session close"
+                    events.insert(0, dict(kind="exit",
+                        key=f'{trade["entry_bar"].isoformat()}-{name}-{trade["side"]}-exit',
+                        text=f'PAPER EXIT | {name}{strike} {trade["side"]} | {reason} | '
+                             f'Exit INR {trade["exit"]:.2f} | {closed:%H:%M} IST'))
                 continue
             stamp = trade["entry_bar"]
             side = trade["side"]
@@ -64,18 +77,19 @@ def live_alerts(sessions, now):
 
 
 PATTERNS = {"watch": (523,), "entry": (659, 784), "danger": (988, 740, 494),
+            "exit": (1175, 587, 1175, 587, 1175, 587),
             "test": (523, 659, 784)}
 
 
-@lru_cache(maxsize=6)
-def bell(frequency):
-    """Generate a 1.2-second bell with a gentle attack and fading harmonics."""
+@lru_cache(maxsize=10)
+def bell(frequency, duration=1.2):
+    """Generate a bell with a gentle attack and fading harmonics."""
     rate = 22050
     frames = array("h")
-    for i in range(rate * 12 // 10):
+    for i in range(round(rate * duration)):
         t = i / rate
         phase = math.tau * frequency * t
-        envelope = min(1, t / .018, (1.2-t) / .12) * math.exp(-1.65*t)
+        envelope = min(1, t / .018, (duration-t) / .12) * math.exp(-1.65*t)
         tone = math.sin(phase) + .28*math.sin(2.01*phase)*math.exp(-3*t) + .14*math.sin(3*phase)
         frames.append(round(19500 * envelope * tone))
     out = io.BytesIO()
@@ -105,10 +119,14 @@ class SoundAlerts:
                 try:
                     for index, tone in enumerate(PATTERNS[kind]):
                         if index:
-                            time.sleep(1.1 if kind == "test" and index == 1 else .35)
+                            if kind == "exit":
+                                time.sleep(.06 if index % 2 else .25)
+                            else:
+                                time.sleep(1.1 if kind == "test" and index == 1 else .35)
                         if winsound is None:
                             return
-                        winsound.PlaySound(bell(tone), winsound.SND_MEMORY)
+                        sound = bell(tone, .32) if kind == "exit" else bell(tone)
+                        winsound.PlaySound(sound, winsound.SND_MEMORY)
                     self.error = False
                 except (RuntimeError, OSError):
                     self.error = True
@@ -122,4 +140,4 @@ class SoundAlerts:
         self.seen.update(e["key"] for e in events)
         if winsound is not None and fresh:
             kinds = {e["kind"] for e in fresh}
-            self.play(next(k for k in ("danger", "entry", "watch") if k in kinds))
+            self.play(next(k for k in ("exit", "danger", "entry", "watch") if k in kinds))

@@ -4,7 +4,10 @@ package paper.upstox;
 message Trade { double ltp = 1; int64 ltt = 2; int64 ltq = 3; }
 message Quote { int64 bidQ = 1; double bidP = 2; int64 askQ = 3; double askP = 4; }
 message Depth { repeated Quote bidAskQuote = 1; }
-message Market { Trade ltpc = 1; Depth marketLevel = 2; int64 vtt = 6; double oi = 7; }
-message Full { Market marketFF = 1; }
+message Market { Trade ltpc = 1; Depth marketLevel = 2; OHLC marketOHLC = 4; int64 vtt = 6; double oi = 7; }
+message Candle { string interval = 1; double open = 2; double high = 3; double low = 4; double close = 5; int64 ts = 7; }
+message OHLC { repeated Candle ohlc = 1; }
+message Index { Trade ltpc = 1; OHLC marketOHLC = 2; }
+message Full { Market marketFF = 1; Index indexFF = 2; }
 message Feed { Full fullFeed = 2; }
 message FeedResponse { int32 type = 1; map<string, Feed> feeds = 2; int64 currentTs = 3; }

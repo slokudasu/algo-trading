@@ -190,6 +190,7 @@ body{overflow-wrap:anywhere}
 body:not([data-live]) .report-controls{display:none}
 .alert-strip{width:min(1260px,96%);margin:0 auto 8px;padding:9px 12px;background:#e9eff9;border-radius:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .alert-strip[data-kind=watch]{background:#fff0c4;color:#794300}
+.alert-strip[data-kind=exit]{background:#7b2515;color:white;font-weight:750}
 .alert-strip[data-kind=danger],.exit-warning{background:#fee2e2;color:#991b1b;font-weight:700;padding:6px 10px;border-radius:6px}
 .alert-strip[data-kind=entry],.mini .badge.confirmed{background:#087443;color:white;font-weight:700}
 .windows .filled.confirmed{background:#bbf7d0;color:#064e32;border-color:#16a34a}
@@ -203,7 +204,7 @@ body:not([data-live]) .report-controls{display:none}
 .report-actions button:focus-visible{outline:2px solid white;outline-offset:2px}
 body:not([data-live]) .alert-strip{display:none}
 #breakdown-time{display:block;width:min(1260px,96%);margin:0 auto 5px;color:var(--muted);font-size:12px;text-align:right}
-body:not([data-live]) #breakdown-time{display:none}
+body:not([data-live]) #breakdown-time,#breakdown-time:empty{display:none}
 .chain-scroll{max-height:330px;overflow:auto;overflow-anchor:none}
 .chain-scroll thead th{position:sticky;top:0;background:#f0f4fb;z-index:1}
 .mini .sweep{color:#653aa2}
@@ -354,11 +355,22 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 #live-hits .hits{display:flex;flex-direction:column;min-width:0}
 #live-hits .signal-list{order:-1;margin-bottom:6px;min-width:0}
 #live-hits .signal-grid{margin:0;border:0}
-#live-hits .signal-grid tr>*:nth-child(n){padding:6px 4px;font-size:11px}
-.risk-strip{display:grid;grid-template-columns:repeat(4,1fr);padding:7px 0;margin:0 0 6px;border-radius:9px;background:#122642;color:#bccfe8;font-size:11px;font-weight:600}
-.risk-strip div{padding:0 10px;border-left:1px solid #38506e}
+#live-hits .signal-grid tr>*:nth-child(n){padding:3px 2px;font-size:13px;line-height:1.2}
+#live-hits .signal-grid thead tr>th:nth-child(n){
+    font-size:14px;font-weight:700;line-height:1.2;padding:6px 3px;
+    white-space:normal;overflow-wrap:normal;word-break:normal;text-wrap:balance;color:#142e54;
+}
+.risk-strip{display:grid;container-type:inline-size;grid-template-columns:repeat(4,auto);row-gap:5px;padding:7px 0;margin:0 0 6px;border-radius:9px;background:#122642;color:#bccfe8;font-size:11px;font-weight:600}
+.risk-strip div{padding:0 6px;border-left:1px solid #38506e;white-space:nowrap;text-align:center}
 .risk-strip div:first-child{border:0}
-.risk-strip b{display:block;font-size:14px;font-weight:750;color:#fff;font-variant-numeric:tabular-nums}
+.risk-strip b{display:inline;font-size:13px;font-weight:750;color:#fff;font-variant-numeric:tabular-nums}
+@container (max-width:745px){
+ .risk-strip div{grid-column:span 2}
+ .risk-strip div:nth-child(3){border:0}
+}
+@container (max-width:435px){
+ .risk-strip div:nth-child(n){grid-column:1/-1;border:0}
+}
 .risk-strip div:nth-child(even) b{color:#7ce6c0}
 .desk .bar{padding:6px 0;gap:5px}
 .desk .alert-strip{padding:5px 8px;gap:5px;margin-bottom:5px}
@@ -374,17 +386,27 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 .options .metrics span{font-size:11px;font-weight:500;color:#52637b}
 .options .caption{margin-top:4px}
 @media(max-width:960px){
- .risk-strip{grid-template-columns:repeat(2,1fr);row-gap:5px}
- .risk-strip div:nth-child(3){border:0}
  .options .metrics>div{padding:5px}
 }
 .signal-grid .trade-target{--fill:#d1fae5;--text:#065f46;--accent:#059669}
 .signal-grid .trade-stop{--fill:#fee2e2;--text:#991b1b;--accent:#dc2626}
 .signal-grid .trade-partial{--fill:#fef3b5;--text:#744200;--accent:#eab308}
 .signal-grid .trade-open{--fill:#e0efff;--text:#17428a;--accent:#2563eb}
+.signal-grid tbody tr:has([data-pnl="profit"]){--fill:#d1fae5;--text:#065f46;--accent:#059669}
+.signal-grid tbody tr:has([data-pnl="loss"]){--fill:#fee2e2;--text:#991b1b;--accent:#dc2626}
+.signal-grid tbody tr:has([data-pnl="flat"]){--fill:#f1f5f9;--text:#475569;--accent:#94a3b8}
+.hits .signal-grid tr>*{text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums}
+.signal-grid tr>:nth-child(3){font-weight:700}
+.signal-grid tbody td small{
+    display:inline-block;vertical-align:baseline;padding:0 3px;
+    color:#173b83;background:#f4f7ff;border:1px solid #b7caed;border-radius:4px;
+    font:600 13px/1.15 "Segoe UI",sans-serif;letter-spacing:0;
+}
+.total b[data-pnl="profit"]{color:#06734c}
+.total b[data-pnl="loss"]{color:#b91c1c}
 .hits .signal-grid tbody tr[class] td:nth-child(n){background:var(--fill);color:var(--text);border-bottom:2px solid white}
 .hits .signal-grid tbody td:first-child{box-shadow:inset 3px 0 var(--accent)}
-.hits .signal-grid tbody td:nth-last-child(3),.hits .signal-grid tbody td:last-child{font-weight:750}
+.hits .signal-grid tbody td:is(:nth-child(9),:last-child){font-weight:750}
 #stale{padding:7px;text-align:center;color:#7a3005;background:#ffebc1;font-weight:700}
 .desk.mini-market .overview,.mini-market .total,body:has(.mini-market) .report-controls,body:has(.mini-market) footer{display:none}
 .mini-market article{grid-row:2}
@@ -445,15 +467,15 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <div class="bar"><div class="switch" aria-label="Select market">@BUTTONS</div><div class="total">@TOTAL</div></div>
 <div class="overview">
 <div class="risk-strip" @PLAN aria-label="Paper trade plan">
-<div>Risk / trade<b>₹500</b></div><div>Net target / trade<b>₹700–₹1,000</b></div>
-<div>Daily loss budget<b>₹5,000</b></div><div>10 target exits<b>₹7,000–₹10,000</b></div>
+<div>Risk / trade : <b>₹700–₹1,000</b></div><div>Net target / trade : <b>₹1,000–₹1,200</b></div>
+<div>Daily loss budget : <b>₹5,000</b></div><div>10 target exits : <b>₹10,000–₹12,000</b></div>
 </div>
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
 <strong id="alert-message" role="status">@ALERTS</strong>
 </div>
 <ol class="windows" aria-label="Ten paper signal windows in IST">@WINDOWS</ol>
 <div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link" title="Demo returns to live at 08:57 local time">Test data</a><a href="/" class="return-link" title="Automatically returns at 08:57 local time">Back to live</a></div>
-<time id="breakdown-time" @BREAKDOWN_HIDDEN>Breakdown snapshot @TIME</time>
+<time id="breakdown-time" @BREAKDOWN_HIDDEN></time>
 <div id="report-status" role="status" hidden></div>
 <div id="live-hits">@HITS</div>
 <div class="no-entries">No entries to display</div>
@@ -466,13 +488,14 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <div class="chart-content">@CHART</div>
 </details></article>
 <aside><details class="chain" open><summary>@NAME option chain<span class="nearest">Open interest · <b>Call</b> / <b>Put</b></span></summary>
+<div class="caption"><span style="color:#08b58a">●</span> Quote within 5s · Unmarked prices are snapshots</div>
 <div class="chain-scroll"><table><thead><tr><th>Call Price</th><th class="expiry" title="Strike · Expiry">@EXPIRY</th><th>Put Price</th></tr></thead><tbody>@CHAIN</tbody></table></div>
 </details>
 </aside>
 </main>
 <!-- panel -->
 </div>
-<footer><details><summary>Risk limits · ₹10,000 capital · ₹@BUDGET daily budget</summary>
+<footer><details><summary>Risk limits · @CAPITAL · ₹@BUDGET daily loss budget</summary>
 <p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring during open trades. The signal candle determines the window. The daily goal is ten qualifying entries across both indices. Multiple entries may occur in one window after earlier trades close and any cooldown ends. Cards show the latest entry and total count.</p>
 <p>Monitor from 09:00 IST. Use the first 15 candles for history, then recalculate 5, 10 and 15 minute highs and lows on every close. Strong moves can enter directly. Weaker breaks need a retest in the same window. Entries require confirmation after 09:20 IST and end at 15:26 IST. One lot at a time, up to ten setups across both indices. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. The scanner pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
 Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
@@ -495,7 +518,17 @@ const totals = document.querySelector('.total');
 function showTotals(text) {
     totals.replaceChildren(...text.split(' | ').map(value => {
         const item = document.createElement('span');
-        item.textContent = value;
+        let start = 0;
+        for (const match of value.matchAll(/(Closed|Losses) ₹([+-]?[\d,]+\.\d{2})/g)) {
+            item.append(value.slice(start, match.index));
+            const amount = Number(match[2].replaceAll(',', ''));
+            const label = document.createElement('b');
+            label.textContent = match[0];
+            if (amount) label.dataset.pnl = match[1] === 'Losses' || amount < 0 ? 'loss' : 'profit';
+            item.append(label);
+            start = match.index + match[0].length;
+        }
+        item.append(value.slice(start));
         return item;
     }));
 }
@@ -517,12 +550,41 @@ sizeChains();
 function centerStrike(chain) {
     const row = chain.querySelector('.spot-line');
     const box = chain.querySelector('.chain-scroll');
-    if (row && box && box.clientHeight && chain.open && !chain.dataset.centered) {
-        box.scrollTop = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - box.clientHeight/2;
-        chain.dataset.centered = '1';
-    }
+    if (!row || !box || !box.clientHeight || !chain.open || chain.followPaused) return;
+    const bounds = row.getBoundingClientRect();
+    const header = box.querySelector('thead')?.getBoundingClientRect().height || 0;
+    const offset = bounds.top + bounds.height/2 - box.getBoundingClientRect().top
+        - box.clientTop - (box.clientHeight + header)/2;
+    if (Math.abs(offset) > 1) box.scrollTop += offset;
+    box.followPosition = box.scrollTop;
 }
-for (const chain of document.querySelectorAll('.chain')) chain.addEventListener('toggle', () => centerStrike(chain));
+for (const chain of document.querySelectorAll('.chain')) {
+    const box = chain.querySelector('.chain-scroll');
+    const resume = document.createElement('button');
+    resume.type = 'button';
+    resume.textContent = 'Resume price tracking';
+    resume.hidden = true;
+    box.before(resume);
+    let timer;
+    function follow() {
+        clearTimeout(timer);
+        chain.followPaused = false;
+        resume.hidden = true;
+        centerStrike(chain);
+    }
+    function pause() {
+        chain.followPaused = true;
+        resume.hidden = false;
+        clearTimeout(timer);
+        timer = setTimeout(follow, 10000);
+    }
+    resume.addEventListener('click', follow);
+    box.addEventListener('scroll', () => {
+        if (box.clientHeight && Math.abs(box.scrollTop - (box.followPosition || 0)) > 1) pause();
+    }, {passive:true});
+    chain.addEventListener('toggle', follow);
+    new ResizeObserver(() => centerStrike(chain)).observe(box);
+}
 narrow.addEventListener('change', sizeChains);
 const miniPanel = document.getElementById('CRUDEOILM');
 let miniTimer, miniRequest;
@@ -707,21 +769,23 @@ function applySnapshot(data) {
         reportDate.max = data.day;
         if (viewingLive) reportDate.value = data.day;
     }
-    document.querySelector('.info time').textContent = 'Requested ' + data.time;
+    const clock = document.querySelector('.info time');
+    clock.textContent = data.quote_status + ' · Checked ' + data.time.slice(-12);
     document.getElementById('journal').textContent = data.journal;
     document.getElementById('power-status').textContent = data.power || '';
     showTotals(data.total);
     updateFragment(document.querySelector('.windows'), data.windows);
     if (data.available || !liveMarkup) {
         liveMarkup = data.hits;
-        lastLive = checkedTime();
+        lastLive = '';
     } else {
         lastLive = 'Live data unavailable. Showing the last received breakdown.';
     }
     if (viewingLive) {
         displayBreakdown(liveMarkup);
         breakdownTime.textContent = lastLive;
-    } else refreshReport();
+    } else if (data.signal_time !== lastReportSnapshot) refreshReport();
+    lastReportSnapshot = data.signal_time;
     for (const button of buttons) {
         const id = button.getAttribute('aria-controls');
         const panel = document.getElementById(id);
@@ -736,15 +800,19 @@ function applySnapshot(data) {
         if (!panel.hidden) centerStrike(panel.querySelector('.chain'));
     }
 }
-let pendingPoll;
+let pendingPoll, lastReportSnapshot, pollTimer;
 async function poll() {
+    clearTimeout(pollTimer);
+    if (document.hidden || pendingPoll) return;
+    const started = performance.now();
+    let interval = 5000;
     const warning = document.getElementById('stale');
-    if (pendingPoll) {
-        pendingPoll.abort();
-        warning.hidden = false;
-    }
     const request = new AbortController();
     pendingPoll = request;
+    const timeout = setTimeout(() => {
+        request.abort();
+        warning.hidden = false;
+    }, 8000);
     try {
         const response = await fetch('/api/dashboard', {cache: 'no-store', signal: request.signal});
         if (!response.ok) throw new Error('Update failed');
@@ -752,15 +820,20 @@ async function poll() {
         if (request.signal.aborted) return;
         if (!data.loading) applySnapshot(data);
         warning.hidden = response.headers.get('X-Snapshot-Stale') !== '1';
+        if (data.poll_seconds) interval = data.poll_seconds * 1000;
     } catch {
         if (!request.signal.aborted) warning.hidden = false;
     } finally {
+        clearTimeout(timeout);
         if (pendingPoll === request) pendingPoll = null;
+        if (!document.hidden) {
+            pollTimer = setTimeout(poll, Math.max(250, interval - (performance.now() - started)));
+        }
     }
 }
 if (document.body.hasAttribute('data-live') && location.protocol === 'http:') {
     poll();
-    setInterval(poll, 5000);
+    document.addEventListener('visibilitychange', poll);
 }
 </script>
 </body></html>

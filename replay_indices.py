@@ -21,7 +21,7 @@ class ReplayFeed:
         return self.market.candles(key, day, historical=day < datetime.now(IST).date())
 
 
-def replay(folder, feed):
+def replay(folder, feed, *, dynamic_exits=False):
     day = date.fromisoformat(folder.name)
     with (folder / "sessions.csv").open(encoding="utf-8-sig") as source:
         row = next(csv.DictReader(source))
@@ -36,7 +36,7 @@ def replay(folder, feed):
 
     def run(**settings):
         sessions = simulate_indices(inputs, float(row["fees"]), float(row["slip"]),
-                                    scan=scan, **settings)
+                                    scan=scan, dynamic_exits=dynamic_exits, **settings)
         return {(name, t["entry_bar"], t["side"], t["strike"]): t
                 for name, session in sessions.items() for t in session.trades}
 

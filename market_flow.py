@@ -1,9 +1,11 @@
 """Sampled Upstox full-depth flow. Signed trade volume is an estimate."""
 from collections import deque
+from live_quotes import ExitTape, Kite, quote
 from datetime import timedelta
 from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
 import json
+import math
 import time
 
 from upstox_flow_pb2 import FeedResponse
@@ -50,6 +52,7 @@ class Book:
         t = data.ltpc
         old = self.last
         self.last = ms, quote, data.vtt, t.ltp, t.ltt
+        self.oi = data.oi
         if self.since is None:
             self.since = ms
         if initial or not old or ms-old[0] > 15000 or data.vtt < old[2]:
@@ -89,7 +92,9 @@ class Book:
             delta += signed
             classified += abs(signed)
             volume += qty
-        return dict(book_pct=self.depth, levels=self.levels, ofi_60s=ofi,
+        _, (bid, bq, ask, aq), _, price, traded = self.last
+        return dict(quote=quote(self.last[0], bid, ask, bq, aq, price, traded, self.oi),
+                    book_pct=self.depth, levels=self.levels, ofi_60s=ofi,
                     flow_pct=round(100*ofi/weight, 2) if weight else None,
                     est_delta_60s=delta, estimated_cvd=self.cvd, cvd_since_ms=self.since,
                     classified_60s=classified, unclassified_60s=volume-classified,
@@ -97,14 +102,31 @@ class Book:
                     observed_ms=self.last[0])
 
 
+def forming_bar(ms, data, old):
+    price = data.ltpc.ltp
+    minute = ms // 60000
+    bar = old[1] if old and old[0] // 60000 == minute else None
+    opened, high, low, _ = bar or (price,)*4
+    for c in data.marketOHLC.ohlc:
+        if (c.interval == "I1" and c.ts // 60000 == minute
+                and 0 < c.low <= c.open <= c.high < math.inf):
+            opened, high, low = c.open, max(high, c.high), min(low, c.low)
+    return opened, max(high, price), min(low, price), price
+
+
 class LiveFlow:
     def __init__(self, market):
         self.market = market
         self.lock = Lock()
         self.books = {}
+        self.indices = {}
+        self.prices = {}
+        self.tape = ExitTape()
         self.keys = set()
         self.day = None
         self.stop = Event()
+        self.kite = Kite(self.stop, self.tape)
+        self.sources = {}
         self.thread = None
         self.status = "Connecting"
 
@@ -113,6 +135,9 @@ class LiveFlow:
             if self.day != day:
                 self.day = day
                 self.books.clear()
+                self.indices.clear()
+                self.prices.clear()
+                self.tape.reset()
                 self.keys.clear()
             for key in keys:
                 state = seed.get(key, {})
@@ -122,6 +147,34 @@ class LiveFlow:
             if not self.thread or not self.thread.is_alive():
                 self.thread = Thread(target=self.run, name="upstox-depth", daemon=True)
                 self.thread.start()
+
+    def ingest(self, frame):
+        with self.lock:
+            ms = frame.currentTs
+            for key, feed in frame.feeds.items():
+                if key not in self.books or ms <= 0:
+                    continue
+                full = feed.fullFeed
+                if full.HasField("marketFF"):
+                    data = full.marketFF
+                    self.books[key].push(ms, data, frame.type == 0)
+                    if (0 < data.ltpc.ltp < math.inf and math.isfinite(data.oi)
+                            and ms >= self.prices.get(key, (0,))[0]):
+                        self.prices[key] = ms, forming_bar(ms, data, self.prices.get(key)), data.oi
+                        if frame.type == 1:
+                            self.tape.push(key, ms, data.ltpc.ltt, data.ltpc.ltp)
+                elif full.HasField("indexFF"):
+                    data = full.indexFF
+                    price = data.ltpc.ltp
+                    old = self.indices.get(key)
+                    if not 0 < price < math.inf or (old and ms < old[0]):
+                        continue
+                    self.indices[key] = ms, forming_bar(ms, data, old)
+            self.status = "Live"
+
+    def display(self):
+        with self.lock:
+            return self.indices.copy(), self.prices.copy()
 
     def run(self):
         while not self.stop.is_set():
@@ -143,13 +196,14 @@ class LiveFlow:
                         frame = FeedResponse.FromString(socket.recv(timeout=12))
                         if not frame.feeds:
                             continue
-                        with self.lock:
-                            for key, feed in frame.feeds.items():
-                                if key in self.books and feed.fullFeed.HasField("marketFF"):
-                                    self.books[key].push(frame.currentTs, feed.fullFeed.marketFF, frame.type == 0)
-                            self.status = "Live"
+                        self.ingest(frame)
             except Exception as error:
                 # WebSocket exceptions may contain a signed URL. Never log it.
+                with self.lock:
+                    self.indices.clear()
+                    self.prices.clear()
+                    for book in self.books.values():
+                        book.last = None
                 self.status = "Reconnecting (" + type(error).__name__ + ")"
                 self.stop.wait(10)
 

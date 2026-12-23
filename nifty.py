@@ -7,6 +7,7 @@ from strategy import assess, loss_controls, underlying_check
 from rolling import scan_windows, levels
 from market_flow import flow_score, latest_sweep
 from statistics import median
+from signal_strategies import LEGACY_PROFILES, PROFILES, RISK_PLAN, MIN_RISK, MAX_RISK, MIN_GAIN, MAX_GAIN
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -88,11 +89,14 @@ def market_distances(candles):
 MAX_TRADE_LOSS = 500
 NET_TARGET = 700
 MAX_NET_TARGET = 1000
+PAPER_CAPITAL = 100_000
+MAX_PURCHASE = 12_000
 DAILY_LOSS_LIMIT = 5000
 PRICE_TICK = Decimal("0.05")
 
 
-def rupee_levels(entry, lot, fees, slip, *, extended=False):
+def rupee_levels(entry, lot, fees, slip, *, extended=False, loss=MAX_TRADE_LOSS,
+                 gain=NET_TARGET, max_gain=MAX_NET_TARGET, banded=False):
     """Use the first tick meeting each net INR bound after exit costs."""
     entry, fees, slip = (Decimal(str(x)) for x in (entry, fees, slip))
 
@@ -100,8 +104,11 @@ def rupee_levels(entry, lot, fees, slip, *, extended=False):
         raw = entry + slip + (net + fees) / lot
         return float((raw / PRICE_TICK).to_integral_value(rounding=rounding) * PRICE_TICK)
 
-    target = trigger(MAX_NET_TARGET, ROUND_FLOOR) if extended else trigger(NET_TARGET)
-    return trigger(-MAX_TRADE_LOSS), target
+    # Keep the bottom risk and top target inside the configured bands after rounding.
+    stop = trigger(-loss, ROUND_FLOOR if banded and loss == MIN_RISK else ROUND_CEILING)
+    upper = extended or (banded and gain == MAX_GAIN)
+    target = trigger(max_gain, ROUND_FLOOR) if upper else trigger(gain)
+    return stop, target
 
 
 def exit_levels(buy_price, stop_points=STOP_POINTS, target_points=TARGET_POINTS):
@@ -219,14 +226,25 @@ def entry_filter(spot, option, start, i, side, indicators=None, *, setup=None):
     return None
 
 
-def simulate(spot, ce, pe, lot, fees, slip, capital=10000, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False):
+def simulate(spot, ce, pe, lot, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False):
     return simulate_indices({"NIFTY": (spot, ce, pe, lot)}, fees, slip, capital,
                             daily_loss, as_of=as_of, fixed=fixed, guarded=guarded, momentum=momentum,
                             morning_only=morning_only, confirmed=confirmed, filtered=filtered, enhanced=enhanced,
                             rupee_exits=rupee_exits)["NIFTY"]
 
 
-def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False):
+def momentum_exit(recent, held, review, breakeven):
+    """Three completed option candles, oldest first. Both CE and PE are long."""
+    first, previous, last = recent
+    close = last[3]
+    if held >= 3 and first[3] > previous[3] > close and close < previous[2]:
+        return "reversal"
+    if held >= review and not (close > breakeven and close > previous[3] and close > first[3]):
+        return "timeout"
+    return None
+
+
+def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False):
     if independent_replay and (as_of is not None or not rolling):
         raise ValueError("Independent strike comparisons require offline rolling replay")
     """With as_of, use only closed bars for signals and allow an unfinished trade."""
@@ -234,6 +252,21 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         if fixed or scalp or morning_only:
             raise ValueError("Rolling windows require full-day paper mode")
         enhanced = rupee_exits = True
+    if strategies is None:
+        strategies = ("rolling",) if rolling else ()
+    else:
+        strategies = tuple(strategies)
+        if not rolling and strategies:
+            raise ValueError("Strategies require full-day rolling paper mode")
+    strategy_events = None
+    if set(strategies) - {"rolling"}:
+        from signal_strategies import NAMES, events as strategy_events
+        unknown = set(strategies) - set(NAMES)
+        if unknown:
+            raise ValueError("Unknown strategies: " + ", ".join(sorted(unknown)))
+    index_plan = rupee_exits and scalp is None
+    if capital is None:
+        capital = PAPER_CAPITAL if index_plan else 10_000
     if daily_loss is None:
         daily_loss = DAILY_LOSS_LIMIT if rupee_exits or scalp is not None else 2000
     if not all(math.isfinite(x) and x > 0 for x in (capital, daily_loss)):
@@ -277,6 +310,7 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
     days = {name: Session() for name in instruments}
     ranges = {}
     rolling_signals, watches = {}, {}
+    orb_done, last_fire = set(), {}
     for name, (spot, _, _, _) in instruments.items():
         opening = [bar(spot, i) for i in range(completed)]
         # Opening observations are informational. Compare each close with
@@ -330,9 +364,9 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
     if completed < opening_minutes:
         return days
 
-    def evaluate(i, side, option, lot, cash, remaining, metadata):
+    def evaluate(i, side, option, lot, cash, remaining, metadata, name):
         entry_time = start + (i + 1) * MINUTE
-        horizon = min(max_hold, SESSION_MINUTES - i - 1)
+        horizon = min(metadata.get("hold", max_hold), SESSION_MINUTES - i - 1)
         if (entry_time.hour, entry_time.minute) <= ENTRY_CUTOFF:
             return dict(status="Skipped: entries locked through 09:20 IST", side=side,
                         net_inr=0, ending_inr=cash)
@@ -348,10 +382,12 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         entry = bar(option, i + 1)[0] + slip
         if enhanced:
             entry = max(entry, metadata["ask"] + slip)
-        # Reserve the entire premium plus fees, even if the stop gaps.
+        # Reserve the purchase against cash. Only planned stop risk consumes
+        # the index loss allowance at entry. Realized losses can exceed it on gaps.
         exposure = entry * lot + fees
-        if exposure > min(cash, remaining):
-            reason = "capital" if exposure > cash else "daily loss limit"
+        purchase_limit = MAX_PURCHASE if index_plan else remaining
+        if exposure > min(cash, purchase_limit):
+            reason = "capital" if exposure > cash else ("purchase limit" if index_plan else "daily loss limit")
             return dict(status=f"Skipped: exceeds {reason}", side=side,
                         exposure_inr=exposure, net_inr=0, ending_inr=cash)
         risk, reward, atr = STOP_POINTS, TARGET_POINTS, None
@@ -366,9 +402,23 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
             if momentum and history[-1][3] < math.fsum(c[3] for c in history[:-1]) / 5:
                 return dict(status="Skipped: premium below its prior five-close average",
                             side=side, net_inr=0, ending_inr=cash)
+        identity = name, entry_time-MINUTE, side, metadata.get("strike")
+        new_plan = False
+        if rolling:
+            new_plan = scan is None or scan.risk_plans.get(identity) == RISK_PLAN
+            strategy = metadata["strategy_version"].removesuffix("-v1")
+            profile = (PROFILES if new_plan else LEGACY_PROFILES)[strategy]
+            metadata.update(loss_inr=profile["loss"], target_inr=profile["gain"],
+                            max_target_inr=profile["max_gain"])
+            if new_plan:
+                metadata["risk_plan"] = RISK_PLAN
         if rupee_exits:
-            stop, target = rupee_levels(entry, lot, fees, slip)
-            if stop >= entry:
+            stop, target = rupee_levels(entry, lot, fees, slip,
+                                        loss=metadata.get("loss_inr", MAX_TRADE_LOSS),
+                                        gain=metadata.get("target_inr", NET_TARGET),
+                                        max_gain=metadata.get("max_target_inr", MAX_NET_TARGET),
+                                        banded=new_plan)
+            if stop >= entry or (new_plan and stop <= 0):
                 return dict(status="Skipped: costs exhaust trade risk budget", side=side,
                             net_inr=0, ending_inr=cash)
             risk, reward = round(entry-stop, 10), round(target-entry, 10)
@@ -380,11 +430,17 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         # Entry includes slippage. Allow another adverse fill and all round-trip charges.
         planned_gain = round((reward - slip) * lot - fees, 8)
         planned_loss = round((risk + slip) * lot + fees, 8)
+        if new_plan and not (MIN_RISK <= planned_loss <= MAX_RISK and MIN_GAIN <= planned_gain <= MAX_GAIN):
+            return dict(status="Skipped: tick rounding outside risk or target range", side=side,
+                        net_inr=0, ending_inr=cash)
+        if index_plan and planned_loss > round(remaining, 8):
+            return dict(status="Skipped: planned risk exceeds remaining daily loss limit",
+                        side=side, planned_loss=planned_loss, net_inr=0, ending_inr=cash)
         ratio = planned_gain / planned_loss
         if not fixed and not rupee_exits and ratio < MIN_NET_RATIO:
             return dict(status=f"Skipped: net reward/risk {ratio:.2f} below {MIN_NET_RATIO:g}",
                         side=side, net_inr=0, ending_inr=cash)
-        risk_cap = MAX_TRADE_LOSS if rupee_exits else min(cash, capital) * RISK_FRACTION
+        risk_cap = (MAX_RISK if new_plan else MAX_TRADE_LOSS) if rupee_exits else min(cash, capital) * RISK_FRACTION
         if guarded and planned_loss > risk_cap:
             return dict(status=f"Skipped: planned loss ₹{planned_loss:.2f} exceeds ₹{risk_cap:.2f}",
                         side=side, net_inr=0, ending_inr=cash)
@@ -397,14 +453,37 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
         if enhanced:
             trade.update(metadata, max_unrealized_profit_inr=0, max_unrealized_loss_inr=0)
         if rupee_exits:
-            trade.update(planned_gain=planned_gain, risk_limit_inr=MAX_TRADE_LOSS,
-                         target_net_inr=NET_TARGET, strategy_version=metadata.get("strategy_version", f"retest-{MAX_TRADE_LOSS}-{NET_TARGET}-v1"))
+            trade.update(planned_gain=planned_gain, risk_limit_inr=risk_cap,
+                         target_net_inr=metadata.get("target_inr", NET_TARGET),
+                         strategy_version=metadata.get("strategy_version", f"retest-{MAX_TRADE_LOSS}-{NET_TARGET}-v1"))
+        recorded = rolling and scan is not None and identity in scan.dynamic_keys
+        dynamic = dynamic_exits or recorded
+        ticks = scan.tick_reader(identity, as_of) if recorded else None
+        review = horizon
+        if dynamic:
+            trade["exit_policy"] = "dynamic-v1"
+            trade["review_minutes"] = review
+            horizon = SESSION_MINUTES-i-1
         for j in range(i + 1, i + 1 + horizon):
+            minute = start + j*MINUTE
+            mark, trigger_ms = ticks(minute, active_stop, target) if ticks else (None, None)
+            if trigger_ms is not None:
+                trade["trigger_ms"] = trigger_ms
+                if mark <= active_stop:
+                    price, reason = mark, "trailing" if changes else "stop"
+                elif mark >= target:
+                    price, reason = target, "target"
+                else:
+                    raise ValueError("Saved trigger disagrees with replay levels")
+                break
             if as_of is not None and as_of < start + (j + 1) * MINUTE:
                 # Intrabar highs and lows are provisional.
                 current = option.get(start + j * MINUTE) if as_of > start + j * MINUTE else None
-                return dict(trade, status="Open simulation", hold_seconds=horizon * 60,
-                            alert_price=current[3] if current else None)
+                status = "Open simulation"
+                if dynamic:
+                    status = ("Momentum extension" if j-i > review else "Dynamic exit monitoring")
+                return dict(trade, status=status, hold_seconds=horizon * 60,
+                            alert_price=mark or (current[3] if current else None))
             o, h, floor, close = bar(option, j)
             if enhanced:
                 # Do not include prices after an exit. On a touch bar only the
@@ -429,13 +508,31 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
             elif h >= target:
                 price, reason = target, "target"
             else:
+                if dynamic and j+1 < SESSION_MINUTES:
+                    decision = momentum_exit([bar(option,k) for k in range(j-2,j+1)],
+                                             j-i, review, entry + slip + fees/lot)
+                    if decision:
+                        j += 1
+                        if as_of is not None and (start+j*MINUTE not in option
+                                                  and as_of < start+(j+1)*MINUTE):
+                            return dict(trade, status="Waiting for momentum exit price",
+                                        hold_seconds=horizon*60, alert_price=close)
+                        price, reason = bar(option, j)[0], decision
+                        if price <= active_stop:
+                            reason = "trailing" if changes else "stop"
+                        elif price >= target:
+                            price, reason = target, "target"
+                        break
                 # A close can only tighten the stop for the next minute.
-                if guarded and j < i + horizon and close >= entry + risk:
+                if (guarded and (dynamic or metadata.get("trail", True)) and j < i + horizon
+                        and close >= entry + risk * (.5 if dynamic else 1)):
                     cost_recovery = entry + slip + fees / lot
                     distance = risk
                     if enhanced:
                         recent = [bar(option, k) for k in range(j-2, j+1)]
                         distance = min(risk, max(risk/2, 1.5*median(b[1]-b[2] for b in recent)))
+                    if dynamic:
+                        distance = min(distance, (close-entry)/2)
                     candidate = math.ceil(round(max(cost_recovery, close - distance) * 100, 8)) / 100
                     if rupee_exits:
                         candidate = math.ceil(round(candidate * 20, 8)) / 20
@@ -444,12 +541,16 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                         trade["active_stop"] = active_stop
                         changes.append((start + (j + 1) * MINUTE, active_stop))
                     # Extend only an untouched target, once, starting next minute.
-                    if (momentum and not scalp and not trade["target_changes"] and j <= i + 8
+                    if (momentum and not scalp and metadata.get("extend", True)
+                            and not trade["target_changes"] and j <= i + 8
                             and close >= entry + 0.8 * reward and close > o
                             and close >= floor + 0.75 * (h - floor) and active_stop >= cost_recovery):
                         if rupee_exits:
-                            _, target = rupee_levels(entry, lot, fees, slip, extended=True)
-                            trade["target_net_inr"] = MAX_NET_TARGET
+                            _, target = rupee_levels(entry, lot, fees, slip, extended=True,
+                                                     loss=metadata.get("loss_inr", MAX_TRADE_LOSS),
+                                                     gain=metadata.get("target_inr", NET_TARGET),
+                                                     max_gain=metadata.get("max_target_inr", MAX_NET_TARGET))
+                            trade["target_net_inr"] = metadata.get("max_target_inr", MAX_NET_TARGET)
                             trade["planned_gain"] = round((target - entry - slip) * lot - fees, 8)
                             trade["net_ratio"] = trade["planned_gain"] / planned_loss
                             trade["target_points"] = round(target - entry, 10)
@@ -464,6 +565,8 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
             if j == SESSION_MINUTES:
                 # The last regular-session bar has closed. No 15:30 opening tick is required.
                 price, reason = bar(option, j-1)[3], "timeout"
+                if dynamic:
+                    trade["session_close"] = True
             else:
                 if as_of is not None and start + j * MINUTE not in option and as_of < start + (j+1)*MINUTE:
                     return dict(trade, status="Timeout reached. Waiting for exit price")
@@ -493,7 +596,7 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                         day.watch = event.side, start + (event.minute+1)*MINUTE
                         if scan:
                             day.watch_strike = scan.watch_strike(name, day.watch[1], event.side,
-                                min(capital + portfolio.net, daily_loss - portfolio.losses), fees, slip)
+                                min(capital + portfolio.net, MAX_PURCHASE if index_plan else daily_loss - portfolio.losses), fees, slip)
                         day.watch_note = f"{event.period}m {event.side} break. Watching {event.level:,.2f} for a retest."
                         day.status = "Waiting for momentum or a retest"
                     else:
@@ -507,7 +610,7 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                     day.watch = side, start + (first+1)*MINUTE
                     if scan:
                         day.watch_strike = scan.watch_strike(name, day.watch[1], side,
-                            min(capital + portfolio.net, daily_loss - portfolio.losses), fees, slip)
+                            min(capital + portfolio.net, MAX_PURCHASE if index_plan else daily_loss - portfolio.losses), fees, slip)
                     level = high+buffer if side == "CE" else low-buffer
                     deadline = start + min(first+6, WINDOWS[window][1])*MINUTE
                     direction = "above" if side == "CE" else "below"
@@ -536,21 +639,35 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                 if window not in used:
                     candidates.extend(scalp_candidates(instruments, name, start, i, scalp, entry_filter))
                 continue
-            setup = context = None
+            ideas = []
             if rolling:
-                if i not in rolling_signals[name]:
-                    continue
-                setup, reason = rolling_signals[name][i]
-                if setup.kind == "retest" and setup.minute < resume:
-                    continue
-                side, boundary = setup.side, setup.level
-                if not reason:
-                    context = underlying_check(instruments, name, side, start+i*MINUTE, setup)
-                    if isinstance(context, str):
-                        reason = context
-                if reason:
-                    day.skipped.append(dict(window=window, side=side, status="Skipped: " + reason,
-                                            net_inr=0, ending_inr=capital+portfolio.net))
+                for algo in strategies:
+                    if algo != "rolling":
+                        for found in strategy_events(algo, instruments, name, start, i,
+                                                     ranges, orb_done, last_fire):
+                            ideas.append((found["side"], found["boundary"], None, None,
+                                          found["meta"]))
+                        continue
+                    if i not in rolling_signals[name]:
+                        continue
+                    setup, reason = rolling_signals[name][i]
+                    if setup.kind == "retest" and setup.minute < resume:
+                        continue
+                    side, boundary = setup.side, setup.level
+                    context = None
+                    if not reason:
+                        context = underlying_check(instruments, name, side, start+i*MINUTE, setup)
+                        if isinstance(context, str):
+                            reason = context
+                    if reason:
+                        day.skipped.append(dict(window=window, side=side, status="Skipped: " + reason,
+                                                net_inr=0, ending_inr=capital+portfolio.net))
+                        continue
+                    ideas.append((side, boundary, setup, context, dict(
+                        strategy_version="rolling-v1", setup=setup.kind, lookback=setup.period,
+                        breakout_level=boundary,
+                        entry_reason=f"{setup.period}m {setup.kind} at {boundary:,.2f}")))
+                if not ideas:
                     continue
             else:
                 if low <= close <= high:
@@ -607,57 +724,57 @@ def simulate_indices(instruments, fees, slip, capital=10000, daily_loss=None, *,
                         day.skipped.append(dict(status="Skipped: " + reason, window=window,
                                                 side=side, net_inr=0, ending_inr=capital+portfolio.net))
                         continue
-            day.option_checks.append((window, side))
-            options = (scan.choices(name, start+i*MINUTE, side) if scan else
-                       [(None, ce if side == "CE" else pe, lot)])
-            reasons = []
-            for strike, option, units in options:
-                metadata = {}
-                if filtered:
-                    indicators = {}
-                    reason = entry_filter(spot, option, start, i, side, indicators, setup=setup)
-                    if enhanced and not reason:
-                        check = assess(instruments, name, side, start+i*MINUTE, boundary,
-                                       units, indicators, option=option, setup=setup, context=context)
-                        if isinstance(check, str):
-                            reason = check
-                        else:
-                            metadata = check
-                    if reason:
-                        reasons.append(reason)
-                        continue
-                if strike is not None:
-                    metadata.update(strike=strike, lot_size=units, strategy_version="chain-retest-v1")
-                    stamp = start + i*MINUTE
-                    flow = scan.decisions.get((name, stamp, side, strike))
-                    if flow is not None:
-                        event = latest_sweep(spot, stamp)
-                        points, veto = flow_score(flow, side, event)
-                        if veto:
-                            reasons.append(veto)
+                ideas = [(side, boundary, None, None, {})]
+            for side, boundary, setup, context, pre_meta in ideas:
+                day.option_checks.append((window, side))
+                options = (scan.choices(name, start+i*MINUTE, side) if scan else
+                           [(None, ce if side == "CE" else pe, lot)])
+                reasons = []
+                for strike, option, units in options:
+                    metadata = {}
+                    if filtered:
+                        indicators = {}
+                        reason = entry_filter(spot, option, start, i, side, indicators, setup=setup)
+                        if enhanced and not reason:
+                            check = assess(instruments, name, side, start+i*MINUTE, boundary,
+                                           units, indicators, option=option, setup=setup, context=context)
+                            if isinstance(check, str):
+                                reason = check
+                            else:
+                                metadata = check
+                        if reason:
+                            reasons.append(reason)
                             continue
-                        metadata.update(strategy_version="chain-flow-v1", flow=flow,
-                                        liquidity_sweep=event, flow_score=points)
-                if setup:
-                    metadata.update(strategy_version="rolling-v1", setup=setup.kind,
-                                    lookback=setup.period, breakout_level=boundary,
-                                    entry_reason=f"{setup.period}m {setup.kind} at {boundary:,.2f}")
-                candidates.append((name, side, option, units, metadata))
-            if not options or len(reasons) == len(options):
-                reason = reasons[0] if reasons else "no spread and premium match"
-                if enhanced:
-                    if not rolling and any(r.startswith("Waiting") for r in reasons) and i-first < 5:
-                        pending[name] = first, side, window
-                    day.watch_note = f"{side} setup skipped. {reason}."
-                day.skipped.append(dict(status="Skipped: " + reason, window=window,
-                                        side=side, net_inr=0, ending_inr=capital+portfolio.net))
+                    if strike is not None:
+                        metadata.update(strike=strike, lot_size=units, strategy_version="chain-retest-v1")
+                        stamp = start + i*MINUTE
+                        flow = scan.decisions.get((name, stamp, side, strike))
+                        if flow is not None:
+                            event = latest_sweep(spot, stamp)
+                            points, veto = flow_score(flow, side, event)
+                            if veto:
+                                reasons.append(veto)
+                                continue
+                            metadata.update(strategy_version="chain-flow-v1", flow=flow,
+                                            liquidity_sweep=event, flow_score=points)
+                    if pre_meta:
+                        metadata.update(pre_meta)
+                    candidates.append((name, side, option, units, metadata))
+                if not options or len(reasons) == len(options):
+                    reason = reasons[0] if reasons else "no spread and premium match"
+                    if enhanced:
+                        if not rolling and any(r.startswith("Waiting") for r in reasons) and i-first < 5:
+                            pending[name] = first, side, window
+                        day.watch_note = f"{side} setup skipped. {reason}."
+                    day.skipped.append(dict(status="Skipped: " + reason, window=window,
+                                            side=side, net_inr=0, ending_inr=capital+portfolio.net))
         candidates.sort(key=lambda c: (-c[-1].get("score", 0), -c[-1].get("flow_score", 0),
                                        c[-1].get("ask", 0)-c[-1].get("bid", 0),
                                        c[-1].get("strike", 0)))
         for name, side, option, lot, metadata in candidates:
             day = days[name]
             result = evaluate(i, side, option, lot, capital + portfolio.net,
-                              daily_loss - portfolio.losses, metadata)
+                              daily_loss - portfolio.losses, metadata, name)
             result["window"] = window
             if independent_replay:
                 # Overlapping alternatives each start with the original budget.

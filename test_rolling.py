@@ -43,11 +43,35 @@ class RollingTests(unittest.TestCase):
         self.assertTrue(all("signal_no" not in t for t in trades))
         self.assertEqual(len(self.replay()), 10)
 
+    def test_premium_and_stop_risk_have_independent_limits(self):
+        self.make_session(count=1)
+        series = {id(ce):ce for _,ce,_,_ in self.inputs.values()}
+        def shift(amount):
+            for ce in series.values():
+                for k in ce:
+                    ce[k] = tuple(x+amount for x in ce[k])
+                for k in ce.quotes:
+                    ce.quotes[k] = tuple(x+amount for x in ce.quotes[k])
+        shift(100)
+        trade, = self.replay()
+        self.assertGreater(trade["exposure_inr"],5000)
+        self.assertLessEqual(trade["exposure_inr"],10000)
+        self.assertTrue(700 <= trade["planned_loss"] <= 1000)
+        self.assertEqual(trade["ending_inr"],100_000+trade["net_inr"])
+        self.assertFalse(self.replay(daily_loss=trade["planned_loss"]-.01))
+        self.assertTrue(self.replay(daily_loss=trade["planned_loss"]))
+        self.assertFalse(self.replay(capital=8000))
+        shift(30)
+        expanded, = self.replay()
+        self.assertTrue(10_000 < expanded["exposure_inr"] <= 12_000)
+        shift(30)
+        self.assertFalse(self.replay())
+
     def test_ten_distinct_confirmations_without_retests(self):
         trades = self.replay()
         self.assertEqual([t["window"] for t in trades], list(range(10)))
         self.assertTrue(all(t["reason"] == "target" and t["setup"] == "momentum" for t in trades))
-        self.assertTrue(all(t["planned_loss"] <= 500 for t in trades))
+        self.assertTrue(all(700 <= t["planned_loss"] <= 1000 for t in trades))
         for a, b in zip(trades, trades[1:]):
             self.assertLess(a["exit_bar"], b["entry_bar"])
         self.assertFalse(self.replay(as_of=self.start+15*MINUTE))

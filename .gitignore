@@ -6,3 +6,6 @@ upstox.token.local
 mysql.password.local
 paper_history/
 upstox.quotes.token.local
+logs/
+dash_out.log
+dash_err.log

@@ -157,6 +157,10 @@ class UpstoxTest(unittest.TestCase):
                 trade.update(reason=reason, exit=51)
             html = signal_grid({"SENSEX": Session(trades=[trade])})
             self.assertIn(f'<tr class="trade-{state}">', html)
+            self.assertIn("<th>Exit price</th><th>Exit IST</th>", html)
+            self.assertNotIn("Score / 100", html)
+            self.assertNotIn("Outcome", html)
+            self.assertEqual(html.split("<td>")[9].split("</td>")[0], "51.00" if reason else "-")
 
     def test_hide_empty_breakdown_until_first_entry(self):
         self.assertEqual(render_hits({}), "")

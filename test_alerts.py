@@ -18,13 +18,13 @@ class AlertTests(TestCase):
     def test_live_retest_and_confirmation(self):
         case = test_strategy.RetestTests()
         case.setUp()
-        for minute, expected in [(15, []), (16, ["watch"]), (17, ["entry"]), (18, [])]:
+        for minute, expected in [(15, []), (16, ["watch"]), (17, ["entry"]), (18, ["exit"])]:
             now = case.start + minute*MINUTE
             events = live_alerts(case.run_day(minute), now)
             self.assertEqual([e["kind"] for e in events], expected)
             for _ in range(3):
                 self.sound.update(now.date(), events)
-        self.assertEqual([c.args[0] for c in self.sound.play.call_args_list], ["watch", "entry"])
+        self.assertEqual([c.args[0] for c in self.sound.play.call_args_list], ["watch", "entry", "exit"])
 
     def test_all_five_signals_and_both_indices(self):
         for i in range(5):
@@ -62,14 +62,28 @@ class AlertTests(TestCase):
         from signal_alerts import bell
         with patch("signal_alerts.threading.Thread") as worker:
             for kind, tones in (("watch", [523]), ("entry", [659, 784]), ("danger", [988, 740, 494]),
-                                ("test", [523, 659, 784])):
+                                ("exit", [1175, 587]*3), ("test", [523, 659, 784])):
                 audio.reset_mock()
                 SoundAlerts().play(kind)
                 worker.call_args.kwargs["target"]()
-                self.assertEqual([c.args[0] for c in audio.PlaySound.call_args_list], [bell(t) for t in tones])
+                duration = .32 if kind == "exit" else 1.2
+                self.assertEqual([c.args[0] for c in audio.PlaySound.call_args_list],
+                                 [bell(t, duration) for t in tones])
                 for tone in tones:
-                    with wave.open(io.BytesIO(bell(tone))) as wav:
-                        self.assertEqual(wav.getnframes()/wav.getframerate(), 1.2)
+                    with wave.open(io.BytesIO(bell(tone, duration))) as wav:
+                        self.assertEqual(wav.getnframes()/wav.getframerate(), duration)
+
+    def test_confirmed_exit_plays_once(self):
+        closed = self.start + 10*MINUTE
+        trade = dict(entry_bar=self.start, side="CE", strike=25300, exit=52.8,
+                     reason="target", exit_bar=closed)
+        sessions = {"NIFTY": Session(trades=[trade])}
+        events = live_alerts(sessions, closed+MINUTE)
+        self.assertIn("Target hit | Exit INR 52.80", events[0]["text"])
+        for _ in range(3):
+            self.sound.update("today", events)
+        self.sound.play.assert_called_once_with("exit")
+        self.assertFalse(live_alerts(sessions, closed+2*MINUTE))
 
     def test_exit_warnings_once_per_reason_and_market(self):
         for name in ("NIFTY", "SENSEX", "CRUDEOILM"):
