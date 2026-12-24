@@ -92,7 +92,10 @@ def breakout_side(close, high, low, buffer):
     return None
 
 
-def market_distances(candles):
+PACED_MAX_ATR = 6
+
+
+def market_distances(candles, *, max_atr=4):
     """Six completed option bars give five true ranges, including price gaps."""
     previous = candles[0][3]
     ranges = []
@@ -100,7 +103,7 @@ def market_distances(candles):
         ranges.append(max(high, previous) - min(low, previous))
         previous = close
     atr = round(math.fsum(ranges) / len(ranges), 10)
-    if atr <= 0 or atr > 4:
+    if atr <= 0 or atr > max_atr:
         return None
     # Experimental half-point increments, fixed when the signal is generated.
     risk = max(4, math.ceil(4 * atr) / 2)
@@ -196,7 +199,7 @@ def sideways_market(bars, direction, entry_time):
             or math.fsum(moves) < long * math.fsum(map(abs, moves)))
 
 
-def index_filter(spot, times, i, side, *, weighted=False):
+def index_filter(spot, times, i, side, *, weighted=False, adaptive=False):
     if any(t not in spot for t in times[-11:]):
         return "missing index candles"
     direction = 1 if side == "CE" else -1
@@ -214,7 +217,12 @@ def index_filter(spot, times, i, side, *, weighted=False):
         return "1m and 5m trends disagree"
     index_bars = [spot[t] for t in times[-11:]]
     if sideways_market(index_bars, direction, times[-1] + MINUTE):
-        return "sideways index"
+        # Only reconsider directional closes with an unusually wide breakout bar.
+        last = index_bars[-1]
+        normal = median(b[1] - b[2] for b in index_bars[:-1])
+        if not (adaptive and normal > 0 and last[1]-last[2] >= 1.5*normal
+                and direction*(last[3]-index_bars[-6][3]) >= 2*normal):
+            return "sideways index"
     opened, high, low, close = spot[times[-1]]
     if direction * (close-opened) <= 0 or direction * (close-(high+low)/2) < (high-low)/4:
         return "weak breakout candle"
@@ -227,14 +235,14 @@ def index_filter(spot, times, i, side, *, weighted=False):
 
 
 def entry_filter(spot, option, start, i, side, indicators=None, *, setup=None,
-                 weighted=False, rsi_range=(55, 80)):
+                 weighted=False, rsi_range=(55, 80), adaptive=False):
     """Return a rejection reason using only completed regular-session minutes."""
     # A new move only needs the recent premium history for RSI and rolling VWAP.
     times = [start + k * MINUTE for k in range(i-14 if setup else 0, i + 1)]
     volume = getattr(option, "volume", {})
     if any(t not in option or t not in volume for t in times):
         return "missing option volume or candles"
-    reason = None if setup else index_filter(spot, times, i, side, weighted=weighted)
+    reason = None if setup else index_filter(spot, times, i, side, weighted=weighted, adaptive=adaptive)
     if reason:
         return reason
     bars = [option[t] for t in times]
@@ -275,7 +283,9 @@ def momentum_exit(recent, held, review, breakeven):
     return None
 
 
-def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False, replay_cache=None, paced=False):
+def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False, replay_cache=None, paced=False, research=None):
+    if research and (as_of is not None or not paced or replay_cache is not None):
+        raise ValueError('Filter experiments require offline paced replay')
     if paced and (not rolling or independent_replay):
         raise ValueError("Session targets require a shared rolling portfolio")
     if independent_replay and (as_of is not None or not rolling):
@@ -432,7 +442,10 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
         risk, reward, atr = STOP_POINTS, TARGET_POINTS, None
         if not fixed:
             history = [bar(option, k) for k in range(i - 5, i + 1)]
-            distances = market_distances(history)
+            limit = PACED_MAX_ATR if paced else 4
+            if research and name == "SENSEX":
+                limit = research.sensex_atr
+            distances = market_distances(history, max_atr=limit)
             if distances is None:
                 return dict(status="Skipped: option range is flat or too volatile",
                             side=side, net_inr=0, ending_inr=cash)
@@ -723,6 +736,8 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                 continue
             ideas = []
             if rolling:
+                if research and research.range_fade:
+                    ideas.extend(research.fade(spot, start, i))
                 for algo in strategies:
                     if algo != "rolling":
                         for found in strategy_events(algo, instruments, name, start, i,
@@ -819,7 +834,9 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                     metadata = {}
                     if filtered:
                         indicators = {}
-                        reason = entry_filter(spot, option, start, i, side, indicators, setup=setup)
+                        reason = entry_filter(spot, option, start, i, side, indicators, setup=setup,
+                                              weighted=bool(research and research.weighted),
+                                              adaptive=bool(research and research.adaptive))
                         if enhanced and not reason:
                             check = assess(instruments, name, side, start+i*MINUTE, boundary,
                                            units, indicators, option=option, setup=setup, context=context)

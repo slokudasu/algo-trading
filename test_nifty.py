@@ -3,6 +3,15 @@ from nifty import IST, MINUTE, datetime, exit_levels, simulate, simulate_indices
 
 
 class OpeningRange(unittest.TestCase):
+    def test_paced_atr_limit(self):
+        from nifty import market_distances, PACED_MAX_ATR
+        def bars(width):
+            return [(100, 100 + width, 100, 100)] * 6
+        self.assertIsNone(market_distances(bars(5)))
+        self.assertEqual(market_distances(bars(6), max_atr=PACED_MAX_ATR)[2], 6)
+        for width in (0, 6.05):
+            self.assertIsNone(market_distances(bars(width), max_atr=PACED_MAX_ATR))
+
     def setUp(self):
         start = datetime(2026, 1, 5, 9, 15, tzinfo=IST)
         self.times = [start + i * MINUTE for i in range(356)]

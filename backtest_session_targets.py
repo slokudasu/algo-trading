@@ -20,7 +20,7 @@ class ResearchScan(StrikeScan):
         return None
 
 
-def compare(folder, feed):
+def load_session(folder, feed):
     day = date.fromisoformat(folder.name)
     with (folder / "sessions.csv").open(encoding="utf-8-sig") as source:
         row = next(csv.DictReader(source))
@@ -33,6 +33,12 @@ def compare(folder, feed):
         expiry, strike = file.stem.removeprefix(name+"-").rsplit("-", 1)
         scan.sources[name] = expiry, float(strike), inputs[name]
 
+    return inputs, scan, row
+
+
+def compare(folder, feed):
+    inputs, scan, row = load_session(folder, feed)
+    day = scan.day
     for extra in ((), *((s,) for s in RESEARCH)):
         scan.choices.cache_clear()
         scan.decisions.clear()

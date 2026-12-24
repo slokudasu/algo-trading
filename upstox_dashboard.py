@@ -1273,14 +1273,13 @@ def mini_trade_table(session):
                   f'<span>{direction} {setup}</span>'
                   f'<span>{trade["lookback"]}-min {boundary} '
                   f'{"retested" if setup == "retest" else "broken"}</span>')
-        state, outcome = {"target": ("target", "Target hit"), "stop": ("stop", "SL hit"),
-                          "timeout": ("partial", "Timed exit")}.get(trade.get("reason"), ("open", "Open"))
-        exit_info = (f'{trade["exit_bar"]:%H:%M}<span>₹{trade["exit"]:.2f}</span>'
-                     if "exit_bar" in trade else "—")
+        state = {"target": "target", "stop": "stop", "timeout": "partial"}.get(trade.get("reason"), "open")
+        exit_price = f'{trade["exit"]:.2f}' if trade.get("exit") is not None else "—"
+        exit_time = f'{trade["exit_bar"]:%H:%M}' if "exit_bar" in trade else "—"
         cells = (trade["signal_no"], f'{trade["entry_bar"]:%Y-%m-%d}<span>{trade["entry_bar"]:%H:%M}</span>',
                  signal, f'{trade["strike"]:,.0f}', f'{trade["entry"]:.2f}', f'{trade["stop"]:.2f}',
-                 f'{trade["active_stop"]:.2f}', f'{trade["target"]:.2f}', trade.get("score", "—"), outcome,
-                 exit_info, f'{trade["net_inr"]:+,.2f}' if "net_inr" in trade else "—")
+                 f'{trade["active_stop"]:.2f}', f'{trade["target"]:.2f}',
+                 exit_price, exit_time, f'{trade["net_inr"]:+,.2f}' if "net_inr" in trade else "—")
         rows.append(f'<tr class="trade-{state}">' + "".join(
             f'<td data-label="{label}">{value}</td>' for label, value in zip(SIGNAL_HEADERS, cells)) + '</tr>')
     return ('<div class="signal-grid"><table aria-label="Crude Oil Mini paper trades"><thead><tr>'

@@ -1,0 +1,29 @@
+day,case,contracts_seen_cumulative,entries,net_inr,losses_inr,fills,coverage
+2026-12-24,current,149,3,1618.75,0,10:54 NIFTY 25350 PE momentum 340.25 | 11:55 NIFTY 25350 PE momentum 278.50 | 13:19 NIFTY 25300 CE continuation 1000.00,Trades simulated
+2026-12-24,adaptive,149,3,1618.75,0,10:54 NIFTY 25350 PE momentum 340.25 | 11:55 NIFTY 25350 PE momentum 278.50 | 13:19 NIFTY 25300 CE continuation 1000.00,Trades simulated
+2026-12-24,weighted,149,3,1618.75,0,10:54 NIFTY 25350 PE momentum 340.25 | 11:55 NIFTY 25350 PE momentum 278.50 | 13:19 NIFTY 25300 CE continuation 1000.00,Trades simulated
+2026-12-24,sensex10,149,3,1618.75,0,10:54 NIFTY 25350 PE momentum 340.25 | 11:55 NIFTY 25350 PE momentum 278.50 | 13:19 NIFTY 25300 CE continuation 1000.00,Trades simulated
+2026-12-24,sensex15,149,4,1021.75,-597.0,10:54 NIFTY 25350 PE momentum 340.25 | 11:55 NIFTY 25350 PE momentum 278.50 | 13:19 NIFTY 25300 CE continuation 1000.00 | 13:49 SENSEX 82200 CE continuation -597.00,Trades simulated
+2026-12-24,fade,160,3,1618.75,0,10:54 NIFTY 25350 PE momentum 340.25 | 11:55 NIFTY 25350 PE momentum 278.50 | 13:19 NIFTY 25300 CE continuation 1000.00,Trades simulated
+2026-12-24,combined,160,3,1618.75,0,10:54 NIFTY 25350 PE momentum 340.25 | 11:55 NIFTY 25350 PE momentum 278.50 | 13:19 NIFTY 25300 CE continuation 1000.00,Trades simulated
+2026-12-23,current,40,0,0,0,,No qualifying entries
+2026-12-23,adaptive,40,0,0,0,,No qualifying entries
+2026-12-23,weighted,40,0,0,0,,No qualifying entries
+2026-12-23,sensex10,40,0,0,0,,No qualifying entries
+2026-12-23,sensex15,40,0,0,0,,No qualifying entries
+2026-12-23,fade,41,0,0,0,,No qualifying entries
+2026-12-23,combined,41,0,0,0,,No qualifying entries
+2026-12-22,current,0,0,0,0,,No verified contracts evaluated
+2026-12-22,adaptive,0,0,0,0,,No verified contracts evaluated
+2026-12-22,weighted,0,0,0,0,,No verified contracts evaluated
+2026-12-22,sensex10,0,0,0,0,,No verified contracts evaluated
+2026-12-22,sensex15,0,0,0,0,,No verified contracts evaluated
+2026-12-22,fade,0,0,0,0,,No verified contracts evaluated
+2026-12-22,combined,0,0,0,0,,No verified contracts evaluated
+2026-12-21,current,0,0,0,0,,No verified contracts evaluated
+2026-12-21,adaptive,0,0,0,0,,No verified contracts evaluated
+2026-12-21,weighted,0,0,0,0,,No verified contracts evaluated
+2026-12-21,sensex10,0,0,0,0,,No verified contracts evaluated
+2026-12-21,sensex15,0,0,0,0,,No verified contracts evaluated
+2026-12-21,fade,0,0,0,0,,No verified contracts evaluated
+2026-12-21,combined,0,0,0,0,,No verified contracts evaluated

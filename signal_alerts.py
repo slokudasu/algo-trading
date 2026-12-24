@@ -103,6 +103,7 @@ class SoundAlerts:
     def __init__(self):
         self.error = False
         self.seen = set()
+        self.watch_due = {}
         self.day = None
         self.lock = threading.Lock()
 
@@ -136,8 +137,23 @@ class SoundAlerts:
         if self.day != day:
             self.day = day
             self.seen.clear()
+            self.watch_due.clear()
         fresh = [e for e in events if e["key"] not in self.seen and e.get("fresh", True)]
+        now = time.monotonic()
+        active = {e["key"] for e in events if e["kind"] == "watch" and e.get("fresh", True)}
+        self.watch_due = {key: due for key, due in self.watch_due.items() if key in active}
+        for key in active - self.seen:
+            self.watch_due[key] = now + 15
         self.seen.update(e["key"] for e in events)
-        if winsound is not None and fresh:
-            kinds = {e["kind"] for e in fresh}
-            self.play(next(k for k in ("exit", "danger", "entry", "watch") if k in kinds))
+        if winsound is None:
+            return
+        kinds = {e["kind"] for e in fresh}
+        for kind in ("exit", "danger", "entry"):
+            if kind in kinds:
+                self.play(kind)
+                return
+        due = [key for key, deadline in self.watch_due.items() if now >= deadline]
+        if "watch" in kinds or due:
+            self.play("watch")
+            for key in due:
+                del self.watch_due[key]

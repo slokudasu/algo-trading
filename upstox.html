@@ -339,6 +339,10 @@ nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
 .desk .bar,.overview .alert-strip,.overview .windows,.overview .hits,.overview #breakdown-time,.overview #report-status{width:100%}
 .desk aside{grid-column:2;grid-row:1/4;margin-top:10px;position:sticky;top:10px}
 .desk .chain-scroll{max-height:calc(100dvh - 150px)}
+@media(min-width:701px){
+ .desk:has(:is(#NIFTY,#SENSEX):not([hidden])){grid-template-columns:minmax(0,1fr) minmax(290px,26%)}
+ :is(#NIFTY,#SENSEX) .chain summary{flex-wrap:wrap}
+}
 @media(max-width:960px){
  .desk{column-gap:8px}
  .overview .windows{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -421,7 +425,7 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 #mini-paper td:first-child{box-shadow:inset 3px 0 var(--accent)}
 #mini-paper :is(th,td):is(:nth-child(-n+2),:nth-child(9),:nth-child(10)){text-align:center}
 #mini-paper :is(th,td):nth-child(3){text-align:left}
-#mini-paper td:is(:nth-child(10),:last-child){font-weight:700}
+#mini-paper td:is(:nth-child(9),:last-child){font-weight:700}
 #mini-paper td span{display:block;font-size:12px;font-weight:400;line-height:1.35}
 @container (min-width:681px) and (max-width:850px){
  #mini-paper :is(th,td){padding:6px 3px;font-size:11px}
@@ -473,12 +477,12 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
 <strong id="alert-message" role="status">@ALERTS</strong>
 </div>
-<ol class="windows" aria-label="Paper trade targets and breakout monitoring windows in IST">@WINDOWS</ol>
 <div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link" title="Demo returns to live at 08:57 local time">Test data</a><a href="/" class="return-link" title="Automatically returns at 08:57 local time">Back to live</a></div>
 <time id="breakdown-time" @BREAKDOWN_HIDDEN></time>
 <div id="report-status" role="status" hidden></div>
 <div id="live-hits">@HITS</div>
 <div class="no-entries">No entries to display</div>
+<ol class="windows" aria-label="Paper trade targets and breakout monitoring windows in IST">@WINDOWS</ol>
 </div>
 
 <!-- panel -->

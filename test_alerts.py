@@ -48,6 +48,19 @@ class AlertTests(TestCase):
         self.sound.update("today", watch)
         self.sound.play.assert_called_once_with("watch")
 
+    @patch("signal_alerts.time.monotonic")
+    def test_watch_reminder_once_and_cancel_on_expiry(self, clock):
+        watch = [{"kind": "watch", "key": "sensex-pe"}]
+        for second, count in [(0, 1), (14, 1), (15, 2), (45, 2)]:
+            clock.return_value = second
+            self.sound.update("today", watch)
+            self.assertEqual(self.sound.play.call_count, count)
+        self.sound.update("tomorrow", watch)
+        self.sound.update("tomorrow", [])
+        clock.return_value = 65
+        self.sound.update("tomorrow", watch)
+        self.assertEqual(self.sound.play.call_count, 3)
+
     def test_expired_watch(self):
         case = test_strategy.RetestTests()
         case.setUp()
