@@ -140,6 +140,12 @@ class UpstoxTest(unittest.TestCase):
     def test_dashboard_demo_outcomes(self):
         page = preview(40, .05, minutes=152, paper_plan=True)
         self.assertNotIn("<body data-live>", page)
+        banner = page.split('id="alert-message"', 1)[1].split("</strong>", 1)[0]
+        self.assertIn('data-example="NIFTY">', banner)
+        self.assertIn('data-example="SENSEX" hidden>', banner)
+        self.assertIn('NIFTY CE - 25,000 | Buy - 38.05 | SL - 28.90 | TR - 52.90', banner)
+        self.assertIn('SENSEX PE - 82,000 | Buy - 64.05 | SL - 41.10 | TR - 101.10', banner)
+        self.assertEqual(banner.count("Test data"), 2)
         grid = page.split('<div class="signal-grid">')[1].split("</table>")[0]
         numbers = [row.split("<td>")[1].split("</td>")[0] for row in grid.split('<tr class="trade-')[1:]]
         self.assertEqual(numbers, ["3", "2", "1"])

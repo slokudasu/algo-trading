@@ -26,6 +26,8 @@ class RollingTests(unittest.TestCase):
                 stamp = self.start + (interval*i + 15)*MINUTE
                 ce.quotes[stamp] = (25.95, 26)
                 ce.volume[stamp] = 500
+                # A continuous reversal through the trailing stop after the rally.
+                ce[stamp + 2*MINUTE] = (45, 46, 21, 21)
                 if index[stamp][3] != 120:
                     index[stamp] = (111, 113, 110, 112)
             self.inputs[name] = index, ce, pe, 65
@@ -33,6 +35,15 @@ class RollingTests(unittest.TestCase):
     def replay(self, **kwargs):
         days = simulate_indices(self.inputs, 40, .05, rolling=True, **kwargs)
         return sorted([t for d in days.values() for t in d.trades], key=lambda t: t["signal_no"])
+
+    def test_winner_runs_past_initial_target(self):
+        self.make_session(count=1)
+        for _, ce, _, _ in self.inputs.values():
+            ce[self.start + 16*MINUTE] = (26, 74, 25, 72)
+            ce[self.start + 17*MINUTE] = (72, 73, 21, 21)
+        trade, = self.replay(paced=True)
+        self.assertEqual(trade["reason"], "trailing")
+        self.assertGreater(trade["net_inr"], 1200)
 
     def test_alternatives_are_offline_only(self):
         with self.assertRaises(ValueError):
@@ -70,7 +81,7 @@ class RollingTests(unittest.TestCase):
     def test_ten_distinct_confirmations_without_retests(self):
         trades = self.replay()
         self.assertEqual([t["window"] for t in trades], list(range(10)))
-        self.assertTrue(all(t["reason"] == "target" and t["setup"] == "momentum" for t in trades))
+        self.assertTrue(all(t["reason"] == "trailing" and t["setup"] == "momentum" for t in trades))
         self.assertTrue(all(700 <= t["planned_loss"] <= 1000 for t in trades))
         for a, b in zip(trades, trades[1:]):
             self.assertLess(a["exit_bar"], b["entry_bar"])
@@ -93,11 +104,13 @@ class RollingTests(unittest.TestCase):
         self.assertTrue(all(a["exit_bar"] < b["entry_bar"] for a,b in zip(trades, trades[1:])))
         self.assertEqual(len(self.replay(as_of=trades[-1]["entry_bar"])), 10)
 
-    def test_no_manufactured_trades_or_bypass_of_loss_halt(self):
+    def test_daily_budget_still_applies_without_streak_halt(self):
         option = self.inputs["NIFTY"][1]
         for i in range(10):
             option[self.start+(36*i+16)*MINUTE] = (26, 27, 10, 15)
-        self.assertEqual([t["reason"] for t in self.replay()], ["stop"] * 3)
+        # Five stops fit the existing INR 5,000 budget. A sixth would exceed it.
+        self.assertEqual([t["reason"] for t in self.replay()], ["stop"] * 5)
+        self.assertEqual(len(self.replay(daily_loss=10000)), 10)
         option.quotes.clear()
         self.assertFalse(self.replay())
 

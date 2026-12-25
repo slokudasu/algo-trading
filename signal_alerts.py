@@ -58,21 +58,21 @@ def live_alerts(sessions, now):
                 continue
             stamp = trade["entry_bar"]
             side = trade["side"]
-            contract = f' {trade["strike"]:,.0f}' if "strike" in trade else ""
+            contract = f' - {trade["strike"]:,.0f}' if "strike" in trade else ""
             levels = ""
             if "stop" in trade and "target" in trade:
-                levels = f' | SL {trade["stop"]:.2f} | TR {trade["target"]:.2f}'
+                levels = f' | SL - {trade["stop"]:.2f} | TR - {trade["target"]:.2f}'
                 if trade.get("active_stop", trade["stop"]) > trade["stop"]:
                     levels += f' | Trailing SL {trade["active_stop"]:.2f}'
             warning = exit_warning(trade, now)
             if warning:
                 cause, message = warning
                 events.insert(0, dict(kind="danger", key=f"{stamp.isoformat()}-{name}-{side}-{cause}",
-                                      text=f"Exit warning | {name}{contract} {side} | {message}"))
-            events.append(dict(kind="entry", key=f"{stamp.isoformat()}-{name}-{side}-entry",
+                                      text=f"Exit warning | {name} {side}{contract} | {message}"))
+            headline = f'{name} {side}{contract} | Buy - {trade["entry"]:.2f}{levels}'
+            events.append(dict(kind="entry", headline=headline, key=f"{stamp.isoformat()}-{name}-{side}-entry",
                                fresh=0 <= (now-stamp).total_seconds() < 60,
-                               text=f'Paper signal #{trade["signal_no"]} | {name}{contract} {side} | '
-                                    f'{stamp:%H:%M} IST | Buy INR {trade["entry"]:.2f}{levels}'))
+                               text=f'{headline} | Paper #{trade["signal_no"]} | {stamp:%H:%M} IST'))
     return events
 
 

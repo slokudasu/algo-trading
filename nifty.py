@@ -27,7 +27,7 @@ MORNING_END = 65  # 10:20 IST
 EARLY_RANGE_MINUTES = 5
 ENTRY_CUTOFF = (9, 20)  # No entry through the 09:20 IST minute.
 # Entry-minute offsets from 09:15 IST. Unfilled slots remain available.
-PAPER_SESSIONS = ((0, 75, 3), (75, 150, 2), (150, 225, 1),
+PAPER_SESSIONS = ((0, 75, 4), (75, 150, 1), (150, 225, 1),
                   (225, 300, 2), (300, 365, 2))
 MAX_SETUPS = sum(n for _, _, n in PAPER_SESSIONS)
 
@@ -132,7 +132,7 @@ def rupee_levels(entry, lot, fees, slip, *, extended=False, loss=MAX_TRADE_LOSS,
     # Keep the bottom risk and top target inside the configured bands after rounding.
     stop = trigger(-loss, ROUND_FLOOR if banded and loss == MIN_RISK else ROUND_CEILING)
     upper = extended or (banded and gain == MAX_GAIN)
-    target = trigger(max_gain, ROUND_FLOOR) if upper else trigger(gain)
+    target = trigger(max_gain if extended else gain, ROUND_FLOOR) if upper else trigger(gain)
     return stop, target
 
 
@@ -272,6 +272,19 @@ def simulate(spot, ce, pe, lot, fees, slip, capital=None, daily_loss=None, *, as
                             rupee_exits=rupee_exits)["NIFTY"]
 
 
+def protected_profit(peak, volatility):
+    """Net INR floor for the next minute, using completed option bars only."""
+    if peak < 500:
+        return None
+    if peak < 700:
+        return 0
+    floor = (350 if peak < 1000 else 600 if peak < 1200 else
+             850 if peak < 1500 else 1100 if peak < 2000 else
+             peak * (.75 if peak < 3000 else .80))
+    # Allow at least a quarter of the move for ordinary pullbacks.
+    return max(floor, peak - max(.25 * peak, 1.5 * volatility))
+
+
 def momentum_exit(recent, held, review, breakeven):
     """Three completed option candles, oldest first. Both CE and PE are long."""
     first, previous, last = recent
@@ -283,7 +296,9 @@ def momentum_exit(recent, held, review, breakeven):
     return None
 
 
-def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False, replay_cache=None, paced=False, research=None):
+def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False, replay_cache=None, paced=False, research=None, baseline_exits=False):
+    if baseline_exits and (as_of is not None or scan is not None or replay_cache is not None):
+        raise ValueError("Baseline comparison requires offline fixed strikes")
     if research and (as_of is not None or not paced or replay_cache is not None):
         raise ValueError('Filter experiments require offline paced replay')
     if paced and (not rolling or independent_replay):
@@ -455,15 +470,22 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                 return dict(status="Skipped: premium below its prior five-close average",
                             side=side, net_inr=0, ending_inr=cash)
         identity = name, entry_time-MINUTE, side, metadata.get("strike")
-        new_plan = False
+        new_plan = uncapped = adaptive = False
         if rolling:
-            new_plan = paced or scan is None or scan.risk_plans.get(identity) == RISK_PLAN
+            saved_plan = scan.risk_plans.get(identity) if scan is not None else None
+            previous = saved_plan == "index-700-1000-v1"
+            new_plan = previous or paced or scan is None or saved_plan in ("index-uncapped-v2", "index-adaptive-v3", RISK_PLAN)
+            uncapped = new_plan and not previous
+            adaptive = uncapped and saved_plan != "index-uncapped-v2" and not baseline_exits
             strategy = metadata["strategy_version"].removesuffix("-v1")
             profile = (PROFILES if new_plan else LEGACY_PROFILES)[strategy]
-            metadata.update(loss_inr=profile["loss"], target_inr=profile["gain"],
+            if previous:
+                profile = dict(profile, gain=max(1000, profile["gain"]), max_gain=1200,
+                               extend=LEGACY_PROFILES[strategy]["extend"])
+            metadata.update(extend=profile["extend"], loss_inr=profile["loss"], target_inr=profile["gain"],
                             max_target_inr=profile["max_gain"])
             if new_plan:
-                metadata["risk_plan"] = RISK_PLAN
+                metadata["risk_plan"] = saved_plan if previous or saved_plan == "index-adaptive-v3" else (RISK_PLAN if adaptive else "index-uncapped-v2")
         if rupee_exits:
             stop, target = rupee_levels(entry, lot, fees, slip,
                                         loss=metadata.get("loss_inr", MAX_TRADE_LOSS),
@@ -509,13 +531,19 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                          target_net_inr=metadata.get("target_inr", NET_TARGET),
                          strategy_version=metadata.get("strategy_version", f"retest-{MAX_TRADE_LOSS}-{NET_TARGET}-v1"))
         recorded = rolling and scan is not None and identity in scan.dynamic_keys
-        dynamic = dynamic_exits or recorded
+        dynamic = adaptive or dynamic_exits or recorded
         ticks = scan.tick_reader(identity, as_of) if recorded else None
         review = horizon
         if dynamic:
             trade["exit_policy"] = "dynamic-v1"
             trade["review_minutes"] = review
-            horizon = SESSION_MINUTES-i-1
+            # Testing plan keeps reversal detection but ends at the scheduled review.
+            if trade.get("risk_plan") != RISK_PLAN:
+                horizon = SESSION_MINUTES-i-1
+        # Keep the finite milestone for display. Only stops trigger tick exits.
+        milestone = target
+        if uncapped:
+            target = math.inf
         for j in range(i + 1, i + 1 + horizon):
             minute = start + j*MINUTE
             mark, trigger_ms = ticks(minute, active_stop, target) if ticks else (None, None)
@@ -576,8 +604,23 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                             price, reason = target, "target"
                         break
                 # A close can only tighten the stop for the next minute.
-                if (guarded and (dynamic or metadata.get("trail", True)) and j < i + horizon
-                        and close >= entry + risk * (.5 if dynamic else 1)):
+                if adaptive:
+                    peak = round(trade["max_unrealized_profit_inr"] - fees - slip * lot, 2)
+                    volatility = lot * median(b[1]-b[2] for b in
+                                              (bar(option, k) for k in range(j-2, j+1)))
+                    locked = protected_profit(peak, volatility)
+                    if locked is not None and j < i + horizon:
+                        candidate = math.ceil(round((entry + slip + (fees + locked)/lot)*20, 8))/20
+                        # A retracement within this bar cannot fill a newly computed stop.
+                        # A gap below it fills at the next available price.
+                        if candidate > active_stop:
+                            active_stop = trade["active_stop"] = candidate
+                            changes.append((start + (j+1)*MINUTE, candidate))
+                    continue
+                if guarded and j < i + horizon and (
+                        (uncapped and close >= milestone) or
+                        ((dynamic or metadata.get("trail", True))
+                         and close >= entry + risk * (.5 if dynamic else 1))):
                     cost_recovery = entry + slip + fees / lot
                     distance = risk
                     if enhanced:
@@ -593,7 +636,7 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                         trade["active_stop"] = active_stop
                         changes.append((start + (j + 1) * MINUTE, active_stop))
                     # Extend only an untouched target, once, starting next minute.
-                    if (momentum and not scalp and metadata.get("extend", True)
+                    if (not uncapped and momentum and not scalp and metadata.get("extend", True)
                             and not trade["target_changes"] and j <= i + 8
                             and close >= entry + 0.8 * reward and close > o
                             and close >= floor + 0.75 * (h - floor) and active_stop >= cost_recovery):
@@ -891,7 +934,10 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                 day.trades.append(result)
                 portfolio.trades.append(result)
                 if enhanced and "exit" in result:
-                    streak, pause = loss_controls(streak, result, count_timeouts=bool(scalp))
+                    if result.get("risk_plan") == RISK_PLAN:
+                        streak, pause = 0, 0
+                    else:
+                        streak, pause = loss_controls(streak, result, count_timeouts=bool(scalp))
                     resume = (result["exit_bar"] - start) // MINUTE + 1 + pause
                     pending.clear()
                 halt = ""

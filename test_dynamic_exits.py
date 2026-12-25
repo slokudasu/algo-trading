@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import test_rolling
 from live_quotes import ExitTape
-from nifty import MINUTE
+from nifty import MINUTE, protected_profit
 from strike_scan import StrikeScan
 
 
@@ -25,14 +25,13 @@ class DynamicExitTests(unittest.TestCase):
     def run_to(self, n):
         return self.case.replay(as_of=self.entry+n*MINUTE, dynamic_exits=True)[0]
 
-    def test_continue_then_exit_on_weakness(self):
-        self.prices([26+i*.25 for i in range(12)]+[28.5,28.4])
-        self.assertNotIn("exit", self.run_to(10))
-        self.assertEqual(self.run_to(11)["status"], "Momentum extension")
-        trade = self.run_to(13)
-        self.assertEqual(trade["exit_bar"],self.entry+13*MINUTE)
-        self.assertAlmostEqual(trade["exit"],28.35)
+    def test_strong_trend_exits_at_scheduled_review(self):
+        self.prices([26+i*.25 for i in range(12)])
+        self.assertNotIn("exit", self.run_to(9))
+        trade = self.run_to(11)
+        self.assertEqual(trade["exit_bar"], self.entry+10*MINUTE)
         self.assertEqual(trade["reason"], "timeout")
+        self.assertAlmostEqual(trade["exit"], 28.45)
 
     def test_flat_does_not_extend(self):
         self.prices([26]*11)
@@ -46,16 +45,33 @@ class DynamicExitTests(unittest.TestCase):
         self.assertAlmostEqual(trade["exit"],24.95)
 
     def test_trail_locks_profit_and_honors_gap(self):
-        self.prices([33,31,27])
+        self.prices([38,37,27])
         stop = self.run_to(1)["active_stop"]
         self.assertGreater(stop,26.05)
         trade = self.run_to(3)
         self.assertEqual(trade["reason"],"trailing")
         self.assertAlmostEqual(trade["exit"],26.95)
 
-    def test_close_at_session_end(self):
+    def test_net_activation_after_costs(self):
+        self.prices([33,35,38,39])
+        first = self.run_to(1)
+        self.assertEqual(first["active_stop"], first["stop"])
+        second = self.run_to(2)
+        net = (second["active_stop"] - second["entry"] - .05)*65 - 40
+        self.assertTrue(0 <= net < 3.25)
+        third = self.run_to(3)
+        self.assertGreaterEqual((third["active_stop"] - third["entry"] - .05)*65 - 40, 350)
+
+    def test_peak_floors_and_volatility(self):
+        self.assertIsNone(protected_profit(499.99, 100))
+        for peak, floor in [(500,0), (699.99,0), (700,350), (1000,600),
+                            (1200,850), (1500,1100), (2000,1500), (3000,2400)]:
+            self.assertEqual(protected_profit(peak, 1000), floor)
+        self.assertGreater(protected_profit(900, 50), protected_profit(900, 400))
+
+    def test_baseline_close_at_session_end(self):
         self.prices([26.9+i*.01 for i in range(359)])
-        trade = self.run_to(359)
+        trade = self.case.replay(dynamic_exits=True, baseline_exits=True)[0]
         self.assertTrue(trade["session_close"])
         self.assertEqual(trade["exit_bar"].strftime("%H:%M"), "15:30")
 

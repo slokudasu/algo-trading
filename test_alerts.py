@@ -113,6 +113,14 @@ class AlertTests(TestCase):
             self.assertEqual(live_alerts(sessions, self.start+10*MINUTE), [])
         self.assertEqual([c.args[0] for c in self.sound.play.call_args_list], ["danger"]*9)
 
+    def test_confirmed_entry_banner(self):
+        trade = dict(entry_bar=self.start, entry=166.15, signal_no=3, side="CE",
+                     strike=25300, stop=153.75, target=182.20)
+        for minutes in (0, 2):
+            entry, = live_alerts({"NIFTY": Session(trades=[trade])}, self.start+minutes*MINUTE)
+            self.assertTrue(entry["text"].startswith(
+                "NIFTY CE - 25,300 | Buy - 166.15 | SL - 153.75 | TR - 182.20"))
+
     def test_watch_has_retest_and_entry_has_prices(self):
         case = test_strategy.RetestTests()
         case.setUp()
@@ -122,4 +130,4 @@ class AlertTests(TestCase):
         self.assertIn("09:36 IST", watch)
         self.assertNotIn("Buy INR", watch)
         entry = live_alerts(case.run_day(17), case.start + 17*MINUTE)[0]["text"]
-        self.assertIn("Buy INR 26.05 | SL 22.05 | TR 39.05", entry)
+        self.assertIn("Buy - 26.05 | SL - 22.05 | TR - 39.05", entry)

@@ -30,6 +30,36 @@ class DisplayTests(unittest.TestCase):
         self.seeds = {"NIFTY":(rows, {(25000,"CE"):"opt"}, 25000, 24980, (),
                                {prev:(25000,25001,24998,24999)}, (25000,"CE"), {prev:(25,26,24,25)})}
 
+    def test_shared_dashboard_cannot_accumulate_overlays(self):
+        snapshot = dict(self.data, time="cached", live_quotes={"upstox": "starting"},
+                        alerts=[{"kind": "entry"}])
+        original = deepcopy(snapshot)
+        expected = dashboard_response(json.dumps(snapshot), self.seeds, self.flow, self.now)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(4) as pool:
+            replies = list(pool.map(lambda _: dashboard_response(
+                snapshot, self.seeds, self.flow, self.now), range(8)))
+        self.assertEqual(replies, [expected]*8)
+        self.assertEqual(snapshot, original)
+
+    def test_chart_reuses_only_unchanged_history(self):
+        from upstox_dashboard import index_chart, _completed_candles
+        first, last = self.now-timedelta(minutes=1), self.now
+        bars = {first: [10, 15, 9, 11], last: [11, 13, 10, 12]}
+        initial = index_chart(bars)
+        before = _completed_candles.cache_info().hits
+        bars[last][-1] = 12.5
+        current = index_chart(bars)
+        self.assertNotEqual(current, initial)
+        self.assertGreater(_completed_candles.cache_info().hits, before)
+        bars[first][-1] = 10.25
+        corrected = index_chart(bars)
+        self.assertNotEqual(corrected, current)
+        bars[last][1] = 20
+        scaled = index_chart(bars)
+        _completed_candles.cache_clear()
+        self.assertEqual(scaled, index_chart(bars))
+
     def test_checks_refresh_independently_of_signal_snapshot(self):
         body = json.dumps(dict(self.data, time="cached"))
         def check(now):

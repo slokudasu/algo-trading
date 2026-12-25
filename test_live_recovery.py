@@ -118,4 +118,4 @@ class LiveRecoveryTests(unittest.TestCase):
             cache.get()
             self.assertTrue(cache.running)
             cache._update(100)
-            self.assertEqual(cache.refresh,104.5)
+            self.assertEqual(cache.refresh,102)

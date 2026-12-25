@@ -44,11 +44,11 @@ LEGACY_PROFILES = {
 }
 # New paper entries keep the original timing rules and use these INR limits.
 # Historical chain snapshots without this version retain their original exits.
-RISK_PLAN = "index-700-1000-v1"
+RISK_PLAN = "index-timed-v4"
 MIN_RISK, MAX_RISK = 700, 1000
-MIN_GAIN, MAX_GAIN = 1000, 1200
+MIN_GAIN, MAX_GAIN = 700, 1200
 LIMITS = {
-    "rolling": (850, MIN_GAIN),
+    "rolling": (850, 1000),
     "orb": (MAX_RISK, 1150),
     "ema": (850, 1100),
     "sweep": (850, 1100),
@@ -57,7 +57,7 @@ LIMITS = {
     "momentum": (MAX_RISK, MAX_GAIN),
     "pullback": (850, 1100),
 }
-PROFILES = {name: dict(LEGACY_PROFILES[name], loss=loss, gain=gain, max_gain=MAX_GAIN)
+PROFILES = {name: dict(LEGACY_PROFILES[name], loss=loss, gain=gain, max_gain=None, extend=False)
             for name, (loss, gain) in LIMITS.items()}
 NAMES = tuple(PROFILES)
 RESEARCH = ("channel20", "sma5x20")

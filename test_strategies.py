@@ -39,7 +39,9 @@ class SharedBudgetTests(unittest.TestCase):
         default = trades_of(simulate_indices(inputs, 40, .05, rolling=True))
         explicit = trades_of(simulate_indices(inputs, 40, .05, rolling=True,
                                               strategies=("rolling",)))
+        # The fixture gaps below the trailing stop after crossing the milestone.
         self.assertEqual(len(default), MAX_SETUPS)
+        self.assertTrue(all(t["reason"] == "trailing" and t["net_inr"] < 0 for t in default))
         self.assertEqual([t["signal_no"] for t in default],
                          [t["signal_no"] for t in explicit])
         self.assertEqual([t["entry"] for t in default], [t["entry"] for t in explicit])
@@ -86,8 +88,8 @@ class SharedBudgetTests(unittest.TestCase):
             self.assertEqual(set(profile), {"label", "hold", "extend", "trail",
                                             "loss", "gain", "max_gain"})
             self.assertGreater(profile["hold"], 0)
-            self.assertLess(profile["loss"], profile["gain"])
-            self.assertGreaterEqual(profile["max_gain"], profile["gain"])
+            self.assertLessEqual(profile["loss"], profile["gain"])
+            self.assertIsNone(profile["max_gain"])
 
     def test_net_risk_and_targets_after_costs_and_tick_rounding(self):
         for name, profile in PROFILES.items():
@@ -99,11 +101,8 @@ class SharedBudgetTests(unittest.TestCase):
                     risk = round((entry-stop+.05)*lot+40, 2)
                     gain = round((target-entry-.05)*lot-40, 2)
                     self.assertTrue(700 <= risk <= 1000)
-                    self.assertTrue(1000 <= gain <= 1200)
-                    if profile["extend"]:
-                        _, extended = rupee_levels(entry, lot, 40, .05, extended=True,
-                                                   max_gain=profile["max_gain"])
-                        self.assertTrue(gain < round((extended-entry-.05)*lot-40, 2) <= 1200)
+                    self.assertTrue(700 <= gain <= 1200)
+                    self.assertFalse(profile["extend"])
 
     def test_tighter_profile_moves_both_exits(self):
         default_stop, default_target = rupee_levels(26, 65, 40, .05)
@@ -267,7 +266,7 @@ class TriggerDetection(unittest.TestCase):
         self.assertEqual([i["side"] for i in ideas], ["CE"])
         self.assertEqual(ideas[0]["meta"]["strategy_version"], "pullback-v1")
         self.assertEqual(ideas[0]["meta"]["lookback"], 20)
-        self.assertTrue(ideas[0]["meta"]["extend"])
+        self.assertFalse(ideas[0]["meta"]["extend"])
 
         def mirror(series):
             out = CandleSeries()

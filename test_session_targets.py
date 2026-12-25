@@ -18,7 +18,7 @@ class SessionTargetTests(unittest.TestCase):
         for t in trades:
             self.assertLessEqual(t["exposure_inr"], 12000)
             self.assertTrue(700 <= t["planned_loss"] <= 1000)
-            self.assertTrue(1000 <= t["planned_gain"] <= 1200)
+            self.assertTrue(700 <= t["planned_gain"] <= 1200)
         minutes = [(t["entry_bar"]-self.case.start)//MINUTE for t in trades]
         return [sum(left <= m < right for m in minutes) for left,right,_ in PAPER_SESSIONS]
 
@@ -26,12 +26,12 @@ class SessionTargetTests(unittest.TestCase):
         self.assertEqual(self.distribution(20), [3,2,1,2,2])
         self.assertEqual(self.distribution(30), [2,3,1,2,1])
         markup = session_targets({}, self.case.start+75*MINUTE)
-        self.assertIn("3 carried in", markup)
+        self.assertIn("4 carried in", markup)
         self.assertEqual(markup.count("<li"), 5)
 
     def test_boundaries(self):
         minutes = [-1,0,74,75,149,150,224,225,299,300,364,365]
-        self.assertEqual(list(map(entry_budget, minutes)), [0,3,3,5,5,6,6,8,8,10,10,0])
+        self.assertEqual(list(map(entry_budget, minutes)), [0,4,4,5,5,6,6,8,8,10,10,0])
 
     def test_rank(self):
         def rank(score, flow, bid, ask):

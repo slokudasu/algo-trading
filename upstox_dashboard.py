@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 from html import escape
+from functools import lru_cache
 import math
 import os
 import ssl
@@ -492,6 +493,29 @@ def chain_table(rows, spot, breaks=(), previous_close=None):
     return "".join(result)
 
 
+def _draw_candles(candles, geometry, offset=0):
+    top, bottom, left, head, plot_h, step, body = geometry
+
+    def y(price):
+        return head + (top - price) * plot_h / (top - bottom)
+
+    parts = []
+    for i, (opening, high, low, close) in enumerate(candles, offset):
+        px = left + (i + .5) * step
+        color = "#087c66" if close >= opening else "#bd4552"
+        parts.append(f'<line x1="{px:.1f}" y1="{y(high):.1f}" x2="{px:.1f}" '
+                     f'y2="{y(low):.1f}" stroke="{color}"/>')
+        hi, lo = y(max(opening, close)), y(min(opening, close))
+        parts.append(f'<rect x="{px-body/2:.1f}" y="{hi:.1f}" width="{body:.1f}" '
+                     f'height="{max(1.0, lo-hi):.1f}" fill="{color}"/>')
+    return "".join(parts)
+
+
+@lru_cache(maxsize=16)
+def _completed_candles(candles, geometry):
+    return _draw_candles(candles, geometry)
+
+
 def index_chart(bars):
     """One-minute candlestick chart of an index session, in the page's chart style."""
     if not bars:
@@ -515,15 +539,12 @@ def index_chart(bars):
     def y(price):
         return head + (top - price) * plot_h / (top - bottom)
 
-    parts = []
-    for i, t in enumerate(times):
-        opening, high, low, close = bars[t]
-        color = "#087c66" if close >= opening else "#bd4552"
-        parts.append(f'<line x1="{x(i):.1f}" y1="{y(high):.1f}" x2="{x(i):.1f}" '
-                     f'y2="{y(low):.1f}" stroke="{color}"/>')
-        hi, lo = y(max(opening, close)), y(min(opening, close))
-        parts.append(f'<rect x="{x(i)-body/2:.1f}" y="{hi:.1f}" width="{body:.1f}" '
-                     f'height="{max(1.0, lo-hi):.1f}" fill="{color}"/>')
+    # Reuse completed candles while the final candle is forming. A correction,
+    # rescale or new minute changes the key, including all geometry inputs.
+    geometry = (top, bottom, left, head, plot_h, step, body)
+    history = tuple(tuple(bars[t]) for t in times[:-1])
+    parts = [_completed_candles(history, geometry),
+             _draw_candles((bars[times[-1]],), geometry, len(history))]
     last = bars[times[-1]][3]
     parts.append(f'<line x1="{left}" y1="{y(last):.1f}" x2="{width-right}" y2="{y(last):.1f}" '
                  f'stroke="#335fdb" stroke-dasharray="4 4"/>')
@@ -857,7 +878,14 @@ def completed_through(inputs, now):
 
 def dashboard_response(body, seeds, flow, now, *, stale=False):
     """Keep the analysis timestamp separate from the quote check on each request."""
-    data = json.loads(body)
+    # Live overlays only write these dictionaries. Keep the shared snapshot
+    # immutable across concurrent viewers without round-tripping through JSON.
+    if isinstance(body, dict):
+        data = dict(body, indices={name: dict(item) for name, item in body["indices"].items()})
+        if "live_quotes" in body:
+            data["live_quotes"] = body["live_quotes"].copy()
+    else:
+        data = json.loads(body)
     data["signal_time"] = data.get("signal_time", data["time"])
     data["time"] = now.strftime("%d %b %Y · %H:%M:%S IST")
     if now.weekday() >= 5 or (now.hour, now.minute) >= (15, 30):
@@ -958,7 +986,7 @@ def live_display(data, seeds, flow, now):
 
 
 
-def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None, active_from=None, display_seeds=None):
+def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None, active_from=None, display_seeds=None, publish_alerts=None):
 
     strikes, contract_info = {}, {}
     warnings = []
@@ -1140,7 +1168,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                     slots = max(0, entry_budget(minute) - count)
                     warnings.insert(0, f"{slots} available this session including carryover")
                 warnings.insert(0, f"Daily goal {MAX_SETUPS} · {remaining} remaining")
-        total = " · ".join(PROFILES[s]["label"] for s in STRATEGIES) + " | " + " | ".join(warnings + [total])
+        total = " | ".join(warnings + [total])
         if sessions and (cutoff.hour, cutoff.minute) >= (15, 30) and not (folder / "sessions.csv").exists():
             try:
                 paper_history.archive(folder, inputs, fees, slip)
@@ -1148,6 +1176,22 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 total += " | Replay archive failed"
     elif confirmed:
         total = "Experimental option confirmation | " + total
+    # Publish before journal writes, charts and full-page rendering.
+    alerts = live_alerts(sessions, now) if feed == "paper" and cutoff == now else []
+    if feed in ("sample", "demo"):
+        # Show the latest simulated entry even when the sample has already exited.
+        for name, session in sessions.items():
+            if not session.trades:
+                continue
+            trade = session.trades[-1]
+            strike = trade.get("strike") or strikes[name]
+            alerts.append(dict(kind="entry", index=name,
+                               text=f'Test data | {trade["entry_bar"]:%H:%M} IST',
+                               headline=f'{name} {trade["side"]} - {strike:,.0f} | Buy - {trade["entry"]:.2f}'
+                                        f' | SL - {trade["stop"]:.2f} | TR - {trade["target"]:.2f}'))
+    alert_version = time.time_ns() // 1000
+    if publish_alerts is not None:
+        publish_alerts(now.date(), alert_version, alerts)
     storage = "MySQL off"
     if journal is not None:
         storage = "MySQL · waiting for complete data"
@@ -1247,7 +1291,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 time=now.strftime("%d %b %Y \u00b7 %H:%M:%S IST"),
                 windows=((session_targets(sessions, now) if filtered and feed == "paper" and sessions else "")
                          + render_windows(sessions, now, bool(errors), idle, paced=paced)),
-                alerts=live_alerts(sessions, now) if feed == "paper" and cutoff == now else [],
+                alerts=alerts, alert_version=alert_version,
                 signal_time=cutoff.strftime("%d %b %Y \u00b7 %H:%M:%S IST") if sessions else "Unavailable",
                 signals_ready=bool(sessions) and cutoff == now,
                 available=bool(sessions), hits=render_hits(sessions, None if scan else strikes))
@@ -1331,6 +1375,18 @@ def mini_snapshot(market, detailed, paper=None):
 MINI_ENABLED = False
 
 
+def banner_text(event):
+    if "index" in event:
+        hidden = "" if event["index"] == "NIFTY" else " hidden"
+        return (f'<span data-example="{escape(event["index"])}"{hidden}>'
+                f'<span class="trade-headline">{escape(event["headline"])}</span>'
+                f' | {escape(event["text"])}</span>')
+    headline = event.get("headline")
+    if headline:
+        return f'<span class="trade-headline">{escape(headline)}</span>' + escape(event["text"][len(headline):])
+    return escape(event["text"])
+
+
 def render_page(data, fees, slip):
     before, panel, after = TEMPLATE.split("<!-- panel -->")
     buttons, panels = [], []
@@ -1348,11 +1404,12 @@ def render_page(data, fees, slip):
                       .replace("@HIDDEN", "hidden").replace("@EXPIRY", "…").replace("@CHAIN", "")
                       .replace("@SIGNAL", "<p>Loading MCX quotes…</p>").replace("@CHART", ""))
     return ((before + "".join(panels) + after)
+            .replace("@STRATEGIES", " \u00b7 ".join(escape(PROFILES[key]["label"]) for key in STRATEGIES))
             .replace("@BUTTONS", "".join(buttons)).replace("@TOTAL", data["total"])
             .replace("@BREAKDOWN_HIDDEN", "" if data["hits"] else "hidden").replace("@WINDOWS", data["windows"]).replace("@HITS", data["hits"])
             .replace("@POWER_STATUS", data.get("power", ""))
             .replace("@JOURNAL", data["journal"]).replace("@TIME", data["time"])
-            .replace("@ALERTS", " / ".join(e["text"] for e in data.get("alerts", [])) or "No active paper setup")
+            .replace("@ALERTS", ("" if data.get("feed") in ("demo", "sample") else " / ").join(banner_text(e) for e in data.get("alerts", [])) or "No active paper setup")
             .replace("@ALERT_KIND", data["alerts"][0]["kind"] if data.get("alerts") else "")
             .replace("@SOUND", data.get("sound", "Off"))
             .replace("@DAY", data["day"])
@@ -1360,7 +1417,7 @@ def render_page(data, fees, slip):
             .replace("@CAPITAL", f"₹{PAPER_CAPITAL:,} capital · ₹{MAX_PURCHASE:,} purchase cap per trade"
                      if data.get("feed") in ("paper", "sample") else "₹10,000 demo capital")
             .replace("@BUDGET", f"{DAILY_LOSS_LIMIT:,}" if data.get("feed") in ("paper", "sample") else "2,000")
-            .replace("@RISK", (f"Planned risk INR {MIN_RISK} to {MAX_RISK}, net target INR {MIN_GAIN}–{MAX_GAIN} per trade, rounded to option ticks."
+            .replace("@RISK", (f"Planned risk INR {MIN_RISK} to {MAX_RISK}, initial net target INR {MIN_GAIN}–{MAX_GAIN} per trade, rounded to option ticks. No profit cap. Breakeven at INR 500 net, adaptive trailing at INR 700 net."
                                if data.get("feed") in ("paper", "sample") else f"Demo risk limit {RISK_FRACTION:.1%}."))
             .replace("@FEES", f"{fees:.2f}").replace("@SLIP", f"{slip:.2f}"))
 
@@ -1422,7 +1479,7 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
     return (page.replace('<body data-live>', '<body>')
             .replace("READ ONLY · PAPER SIGNALS", "OFFLINE DEMO · SYNTHETIC DATA")
             .replace("<time>Requested ", "<time>Sample session · ")
-            .replace("Checks for updates every 5 seconds. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.",
+            .replace("Checks for confirmed alerts every second while visible. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.",
                      "Static preview with fictional prices and lot size."))
 
 
@@ -1514,7 +1571,7 @@ class SnapshotCache:
             return
         with self.lock:
             self.current = started, result
-            self.refresh = max(started + (60 if self.idle else 4.5), time.monotonic() + .25)
+            self.refresh = max(started + (60 if self.idle else (2 if self.session_aware else 4.5)), time.monotonic() + .25)
             self.running = self.failed = False
 
 
@@ -1563,6 +1620,12 @@ def serve(market, args, journal=None):
             lambda client=client, detailed=detailed: mini_snapshot(client, detailed, mini_paper))
 
     class Monitor(ThreadingHTTPServer):
+        latest_alerts = None
+
+        def publish_alerts(self, day, version, alerts):
+            self.latest_alerts = (day, time.monotonic(), version, alerts)
+
+
         def update_snapshot(self):
             now = datetime.now(IST)
             if market.flow and (market.flow.day != now.date() or (now.hour,now.minute) >= (15,30)):
@@ -1592,7 +1655,7 @@ def serve(market, args, journal=None):
             data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
                                  confirmed=args.confirmed, filtered=not args.confirmed,
                                  index_closes=closes, auction_bars=auction_bars, active_from=active_from,
-                                 display_seeds=display_seeds)
+                                 display_seeds=display_seeds, publish_alerts=self.publish_alerts)
             if journal is not None and not data["available"]:
                 try:
                     saved = daily_breakdown(journal, now.date())
@@ -1609,10 +1672,9 @@ def serve(market, args, journal=None):
             data["power"] = self.power_status
             sound.update(data["day"], data["alerts"])
             data["sound"] = sound.status()
-            payload = json.dumps(data, ensure_ascii=False).encode()
             page = render_page(data, args.fees, args.slip).encode()
             return {"seeds": display_seeds, "/": (page, gzip.compress(page, compresslevel=1)),
-                    "/api/dashboard": (payload, gzip.compress(payload, compresslevel=1))}
+                    "/api/dashboard": (data, None)}
 
         def service_actions(self):
             now = datetime.now(IST)
@@ -1672,6 +1734,15 @@ def serve(market, args, journal=None):
                     self.send_error(503)
                     return
                 self.send_body(json.dumps(data).encode(), "application/json")
+                return
+            if self.path == "/api/alerts":
+                latest = self.server.latest_alerts
+                now = datetime.now(IST)
+                result = {}
+                if (latest and latest[0] == now.date() and time.monotonic()-latest[1] < 15
+                        and SESSION_OPEN <= (now.hour, now.minute) < (15, 30)):
+                    result = dict(alert_version=latest[2], alerts=latest[3])
+                self.send_body(json.dumps(result).encode(), "application/json")
                 return
             if self.path not in ("/", "/api/dashboard"):
                 self.send_error(404)

@@ -201,7 +201,7 @@ body:not([data-live]) .report-controls{display:none}
 .report-actions #sound-test{width:32px;padding:0}
 .report-actions svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .report-actions button:focus-visible{outline:2px solid white;outline-offset:2px}
-body:not([data-live]) .alert-strip{display:none}
+body:not([data-live]) .alert-strip:not(:has([data-example]:not([hidden]))){display:none}
 #breakdown-time{display:block;width:min(1260px,96%);margin:0 auto 5px;color:var(--muted);font-size:12px;text-align:right}
 body:not([data-live]) #breakdown-time,#breakdown-time:empty{display:none}
 .chain-scroll{max-height:330px;overflow:auto;overflow-anchor:none}
@@ -227,7 +227,9 @@ nav{padding-block:5px}
 .total span:last-child{color:#132e5c;font-weight:700}
 .alert-strip{border-radius:10px;padding:5px 12px;margin-bottom:6px;row-gap:4px}
 .alert-strip[data-kind=""]{background:#dceaff;color:#14397e;box-shadow:inset 4px 0 #3466ec}
-#alert-message{font-size:15px}
+#alert-message .trade-headline{font-size:clamp(22px,2.1vw,32px);font-weight:900;line-height:1.35;vertical-align:middle;text-wrap:balance}
+#alert-message{min-width:0;font-size:15px;font-variant-numeric:tabular-nums}
+.alert-strip.new-entry{outline:3px solid #ffc44d;outline-offset:2px}
 #alert-message:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:9px}
 article,.chain,.hits,.windows li{box-shadow:0 3px 12px #1c3d750b,0 1px 2px #1c3d7508}
 .windows{margin-bottom:6px}
@@ -454,6 +456,15 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 }
 @media(max-width:700px){.mini-market article{grid-row:3}}
 @media(max-width:370px){.desk .switch button{font-size:10px}.desk .switch button strong{font-size:12px}}
+.desk .switch{width:100%;min-width:0}
+.strategy-scroll{flex:1 1 0;min-width:0;overflow:hidden;color:#193c75;font-size:15px;font-weight:700;mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}
+.strategy-track{display:flex;width:max-content;animation:strategy-scroll 48s linear infinite}
+.strategy-track span{white-space:nowrap;padding:7px 24px}
+.strategy-scroll:is(:hover,:focus-within) .strategy-track{animation-play-state:paused}
+@keyframes strategy-scroll{to{transform:translateX(calc(-100% / 3))}}
+@media(max-width:1100px){.desk .switch button{flex:0 0 auto;padding-inline:10px}}
+@media(max-width:540px){.desk .switch button{padding-inline:4px}.strategy-scroll{font-size:13px}}
+@media(prefers-reduced-motion:reduce){.strategy-scroll{overflow-x:auto}.strategy-track{animation:none}.strategy-track [aria-hidden]{display:none}}
 </style></head>
 <body data-live>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
@@ -468,16 +479,18 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4.5 4.5 0 0 1 0 6M19 5.5a9 9 0 0 1 0 13"/></svg></button>
 </div></div></div></nav></header>
 <div class="desk">
-<div class="bar"><div class="switch" aria-label="Select market">@BUTTONS</div><div class="total">@TOTAL</div></div>
+<div class="bar"><div class="switch" aria-label="Select market">@BUTTONS
+<div class="strategy-scroll" tabindex="0" aria-label="Signal strategies"><div class="strategy-track"><span>@STRATEGIES</span><span aria-hidden="true">@STRATEGIES</span><span aria-hidden="true">@STRATEGIES</span></div></div>
+</div><div class="total">@TOTAL</div></div>
 <div class="overview">
 <div class="risk-strip" @PLAN aria-label="Paper trade plan">
 <div>Risk / trade : <b>₹700–₹1,000</b></div><div>Net target / trade : <b>₹1,000–₹1,200</b></div>
 <div>Daily loss budget : <b>₹5,000</b></div><div>10 target exits : <b>₹10,000–₹12,000</b></div>
 </div>
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
-<strong id="alert-message" role="status">@ALERTS</strong>
+<strong id="alert-message" role="status" title="TR is the initial target price. Uncapped paper trades do not automatically exit at TR.">@ALERTS</strong>
 </div>
-<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link" title="Demo returns to live at 08:57 local time">Test data</a><a href="/" class="return-link" title="Automatically returns at 08:57 local time">Back to live</a></div>
+<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link" title="Demo returns to live at 08:57 IST on weekdays">Test data</a><a href="/" class="return-link" title="Automatically returns at 08:57 IST on weekdays">Back to live</a></div>
 <time id="breakdown-time" @BREAKDOWN_HIDDEN></time>
 <div id="report-status" role="status" hidden></div>
 <div id="live-hits">@HITS</div>
@@ -500,26 +513,34 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <!-- panel -->
 </div>
 <footer><details><summary>Risk limits · @CAPITAL · ₹@BUDGET daily loss budget</summary>
-<p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring during open trades. The signal candle determines the window. The daily goal is ten qualifying entries across both indices. Multiple entries may occur in one window after earlier trades close and any cooldown ends. Cards show the latest entry and total count.</p>
-<p>Monitor from 09:00 IST. Use the first 15 candles for history, then recalculate 5, 10 and 15 minute highs and lows on every close. Strong moves can enter directly. Weaker breaks need a retest in the same window. From 24 Dec 2026, the five session targets are 3, 2, 1, 2 and 2 qualified entries across both indices. Unused slots carry forward until 15:20 IST. One lot at a time. The ten breakout windows below the targets track activity separately. @RISK The net target can rise once on strong momentum after the trailing stop covers costs. The ten-target total assumes ten successful exits. The scanner pauses after losing stops and halts after three consecutive losing stops. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
+<p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring during open trades. The signal candle determines the window. The daily goal is ten qualifying entries across both indices. Multiple entries may occur in one window after earlier trades close. Cards show the latest entry and total count.</p>
+<p>Monitor from 09:00 IST. Use the first 15 candles for history, then recalculate 5, 10 and 15 minute highs and lows on every close. Strong moves can enter directly. Weaker breaks need a retest in the same window. The five session targets are 4, 1, 1, 2 and 2 qualified entries across both indices. Unused slots carry forward until 15:20 IST. One lot at a time. The ten breakout windows below the targets track activity separately. @RISK TR shows the initial target price. New paper trades can run past TR until a protective stop, confirmed reversal or scheduled exit. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
 Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
-Experimental paper trades · Win probability unknown · Checks for updates every 5 seconds. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
+Experimental paper trades · Win probability unknown · Checks for confirmed alerts every second while visible. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
 <script>
-// Use the browser's local clock. Sleeping tabs recheck when they resume.
-if (location.protocol === 'http:' && location.pathname === '/demo') {
-    function returnToLive() {
-        const now = new Date();
-        if (now.getHours() * 60 + now.getMinutes() >= 8 * 60 + 57) {
-            location.replace('/');
-        }
+// Use the exchange clock even when the viewer is outside India.
+function testDataAvailable(now) {
+    const ist = new Date(now.getTime() + 330 * 60000);
+    const day = ist.getUTCDay();
+    const minute = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+    return day === 0 || day === 6 || minute < 8 * 60 + 57 || minute >= 15 * 60 + 30;
+}
+if (location.protocol === 'http:' || location.protocol === 'https:') {
+    const testLink = document.querySelector('.test-link');
+    function updateTestAccess() {
+        const available = testDataAvailable(new Date());
+        if (testLink) testLink.style.display = available ? '' : 'none';
+        if (!available && location.pathname === '/demo') location.replace('/');
     }
-    returnToLive();
-    setInterval(returnToLive, 1000);
-    window.addEventListener('pageshow', returnToLive);
-    document.addEventListener('visibilitychange', returnToLive);
+    updateTestAccess();
+    setInterval(updateTestAccess, 1000);
+    window.addEventListener('pageshow', updateTestAccess);
+    document.addEventListener('visibilitychange', updateTestAccess);
 }
 const totals = document.querySelector('.total');
 function showTotals(text) {
+    if (totals.lastText === text) return;
+    totals.lastText = text;
     totals.replaceChildren(...text.split(' | ').map(value => {
         const item = document.createElement('span');
         let start = 0;
@@ -640,8 +661,20 @@ function selectIndex(id) {
     for (const button of buttons) {
         const panel = document.getElementById(button.getAttribute('aria-controls'));
         panel.hidden = panel.id !== id;
-        if (!panel.hidden) centerStrike(panel.querySelector('.chain'));
+        if (!panel.hidden) {
+            if (panel.pendingItem) renderIndexPanel(panel, panel.pendingItem);
+            centerStrike(panel.querySelector('.chain'));
+        }
         button.setAttribute('aria-pressed', String(!panel.hidden));
+    }
+    for (const sample of document.querySelectorAll('[data-example]')) {
+        sample.hidden = sample.dataset.example !== id;
+        if (!sample.hidden) {
+            const strip = sample.closest('.alert-strip');
+            strip.classList.add('new-entry');
+            clearTimeout(selectIndex.highlight);
+            selectIndex.highlight = setTimeout(() => strip.classList.remove('new-entry'), 5000);
+        }
     }
     if (miniPanel) updateMini();
 }
@@ -657,7 +690,7 @@ for (const button of buttons) button.addEventListener('click', () => {
 window.addEventListener('hashchange', fromHash);
 fromHash();
 function updateFragment(node, html) {
-    if (node.lastMarkup === html) return;
+    if (node.lastMarkup === html) return false;
     const copy = node.cloneNode(false);
     copy.innerHTML = html;
     if (node.classList.contains('windows')) {
@@ -668,6 +701,7 @@ function updateFragment(node, html) {
     }
     if (!node.isEqualNode(copy)) node.replaceChildren(...copy.childNodes);
     node.lastMarkup = html;
+    return true;
 }
 const reportDate = document.getElementById('report-date');
 let viewingLive = true;
@@ -682,6 +716,8 @@ function checkedTime() {
     return 'Breakdown checked at ' + new Date().toLocaleTimeString('en-GB', {timeZone:'Asia/Kolkata'}) + ' IST';
 }
 function displayBreakdown(markup) {
+    if (liveHits.lastMarkup === markup) return;
+    liveHits.lastMarkup = markup;
     breakdownTime.hidden = !markup;
     if (!markup || !liveHits.firstElementChild) {
         liveHits.innerHTML = markup || '';
@@ -764,16 +800,54 @@ function updatePrice(label, price) {
         {}
     ], {duration:950, easing:'ease-out'});
 }
-function applySnapshot(data) {
-    soundButton.title = 'Test sound (' + data.sound + ')';
-    const message = data.alerts.map(e => e.text).join(' / ') || data.signal_status || 'No active paper setup';
+let alertVersion = 0, entryKey = '', lastAlertRead = -Infinity;
+function showAlerts(data) {
+    const version = data.alert_version || 0;
+    if (version < alertVersion && performance.now() - lastAlertRead < 15000) return;
+    alertVersion = version;
+    const entry = data.alerts.find(e => e.kind === 'entry');
+    const ordered = entry ? [entry, ...data.alerts.filter(e => e !== entry)] : data.alerts;
+    const message = ordered.map(e => e.text).join(' / ') || data.signal_status || 'No active paper setup';
     const indicator = document.getElementById('alert-message');
     if (indicator.textContent !== message) {
-        indicator.textContent = message;
+        if (entry?.headline) {
+            const headline = document.createElement('span');
+            headline.className = 'trade-headline';
+            headline.textContent = entry.headline;
+            indicator.replaceChildren(headline, message.slice(entry.headline.length));
+        } else {
+            indicator.textContent = message;
+        }
         if (!reduceMotion.matches) indicator.animate(
             [{transform:'translateX(6px)', opacity:0.65}, {transform:'none', opacity:1}], 300);
     }
     indicator.parentElement.dataset.kind = data.alerts[0]?.kind || '';
+    if (entry && entry.key !== entryKey) {
+        indicator.parentElement.classList.add('new-entry');
+        clearTimeout(showAlerts.highlight);
+        showAlerts.highlight = setTimeout(() => indicator.parentElement.classList.remove('new-entry'), 5000);
+    }
+    if (!entry) indicator.parentElement.classList.remove('new-entry');
+    entryKey = entry?.key || '';
+}
+async function pollAlerts() {
+    if (!document.hidden) {
+        try {
+            const response = await fetch('/api/alerts', {cache:'no-store', signal:AbortSignal.timeout(2000)});
+            if (response.ok) {
+                const data = await response.json();
+                if (data.alerts && data.alert_version >= alertVersion) {
+                    lastAlertRead = performance.now();
+                    if (data.alerts.length || entryKey || data.alert_version > alertVersion) showAlerts(data);
+                }
+            }
+        } catch { /* The full dashboard also carries alerts. */ }
+    }
+    setTimeout(pollAlerts, 1000);
+}
+function applySnapshot(data) {
+    soundButton.title = 'Test sound (' + data.sound + ')';
+    showAlerts(data);
     if (reportDate.max !== data.day) {
         liveMarkup = "";
         reportDate.max = data.day;
@@ -785,8 +859,8 @@ function applySnapshot(data) {
     if (data.signal_status && data.signal_time !== 'Pending') {
         clock.textContent += ' · Signals as of ' + data.signal_time;
     }
-    document.getElementById('journal').textContent = data.journal;
-    document.getElementById('power-status').textContent = data.power || '';
+    setText(document.getElementById('journal'), data.journal);
+    setText(document.getElementById('power-status'), data.power || '');
     showTotals(data.total);
     updateFragment(document.querySelector('.windows'), data.windows);
     if (data.available || !liveMarkup) {
@@ -806,13 +880,24 @@ function applySnapshot(data) {
         if (id === 'CRUDEOILM') continue;
         const item = data.indices[id];
         updatePrice(button.querySelector('strong'), item.price);
-        panel.querySelector('article .row span').textContent = 'Expiry ' + item.expiry;
-        updateFragment(panel.querySelector('.signal-content'), item.signal);
-        updateFragment(panel.querySelector('.chart-content'), item.chart);
-        panel.querySelector('.chain .expiry').textContent = item.expiry;
-        updateFragment(panel.querySelector('.chain tbody'), item.chain);
-        if (!panel.hidden) centerStrike(panel.querySelector('.chain'));
+        if (panel.hidden) {
+            // Keep only the latest snapshot. selectIndex renders it before the next paint.
+            panel.pendingItem = item;
+        } else if (renderIndexPanel(panel, item)) {
+            centerStrike(panel.querySelector('.chain'));
+        }
     }
+}
+function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+}
+function renderIndexPanel(panel, item) {
+    panel.pendingItem = null;
+    setText(panel.querySelector('article .row span'), 'Expiry ' + item.expiry);
+    updateFragment(panel.querySelector('.signal-content'), item.signal);
+    updateFragment(panel.querySelector('.chart-content'), item.chart);
+    setText(panel.querySelector('.chain .expiry'), item.expiry);
+    return updateFragment(panel.querySelector('.chain tbody'), item.chain);
 }
 let pendingPoll, lastReportSnapshot, pollTimer;
 async function poll() {
@@ -838,6 +923,7 @@ async function poll() {
         clock.setAttribute('data-paused', '');
         clock.textContent = 'Reconnecting · Last snapshot only';
         const indicator = document.getElementById('alert-message');
+        if (performance.now() - lastAlertRead < 3000 && entryKey) return;
         indicator.textContent = 'Live updates paused';
         indicator.parentElement.dataset.kind = '';
     } finally {
@@ -849,6 +935,7 @@ async function poll() {
     }
 }
 if (document.body.hasAttribute('data-live') && location.protocol === 'http:') {
+    pollAlerts();
     poll();
     document.addEventListener('visibilitychange', poll);
 }
