@@ -98,7 +98,13 @@ LEGACY_KEYS = [("PRIMARY", "sl_no"),
                ("uq_breakdown_day", "feed"), ("uq_breakdown_day", "trade_date"),
                ("uq_breakdown_day", "index_name"), ("uq_breakdown_day", "option_side")]
 EXPECTED_KEYS = LEGACY_KEYS + [("uq_breakdown_day", "signal_no")]
+SIGNAL_LABEL = """signal_label VARCHAR(160) GENERATED ALWAYS AS (
+    CASE WHEN entry_count = 1 THEN CONCAT_WS(' ', index_name, option_side,
+        CONCAT(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(trades_json, '$[0].lookback')), '0'), 'm'),
+        NULLIF(JSON_UNQUOTE(JSON_EXTRACT(trades_json, '$[0].setup')), ''))
+    END) VIRTUAL"""
 SIGNAL_FIELDS = [
+    SIGNAL_LABEL,
     "signal_no SMALLINT UNSIGNED NOT NULL DEFAULT 0",
     *[f"{column} DECIMAL(16,4) GENERATED ALWAYS AS "
       f"(JSON_UNQUOTE(JSON_EXTRACT(trades_json, '$[0].{field}'))) VIRTUAL"
@@ -268,6 +274,10 @@ class Journal:
                             + ", ADD " + UNIQUE_KEY)
             elif keys != EXPECTED_KEYS:
                 raise JournalError(f"Existing {TABLE} has incompatible keys. No rows changed.")
+            cur.execute("SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema=DATABASE() AND table_name=%s AND column_name='signal_label'", (TABLE,))
+            if not cur.fetchone():
+                cur.execute(f"ALTER TABLE {TABLE} ADD COLUMN {SIGNAL_LABEL}")
             cur.execute(f"SELECT {','.join(COLUMNS)} FROM {TABLE} LIMIT 0")
             cur.fetchall()
         self._run(setup)

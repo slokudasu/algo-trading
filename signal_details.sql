@@ -1,4 +1,7 @@
-SELECT b.trade_date, t.signal_no, b.index_name, b.option_side, COALESCE(t.strike,b.strike_price) AS strike_price,
+SELECT b.trade_date, t.signal_no,
+       CONCAT_WS(' ', b.index_name, b.option_side, CONCAT(NULLIF(t.lookback_minutes, 0), 'm'),
+                 NULLIF(t.setup_name, '')) AS `Signal`,
+       b.index_name, b.option_side, COALESCE(t.strike,b.strike_price) AS strike_price,
        t.entry_ist, t.buy_price, t.initial_sl, t.active_sl,
        IF(t.active_sl > t.initial_sl, t.active_sl, NULL) AS trailing_sl,
        t.target_price, COALESCE(t.reason,'open') AS trade_status, t.exit_ist,
@@ -7,6 +10,8 @@ SELECT b.trade_date, t.signal_no, b.index_name, b.option_side, COALESCE(t.strike
        t.oi_change, t.flow_score
 FROM algo_trading.algo_paper_breakdown b
 CROSS JOIN JSON_TABLE(b.trades_json, '$[*]' COLUMNS (
+    lookback_minutes INT PATH '$.lookback',
+    setup_name VARCHAR(100) PATH '$.setup',
     sweep_side VARCHAR(2) PATH '$.liquidity_sweep.side',
     sweep_level DECIMAL(16,4) PATH '$.liquidity_sweep.level',
     book_pct DECIMAL(8,2) PATH '$.flow.book_pct',

@@ -693,14 +693,8 @@ def signal_grid(sessions, strikes=None):
         state = {"target": "target", "stop": "stop", "trailing": "stop",
                  "timeout": "partial", "reversal": "partial"}.get(trade.get("reason"), "open")
         marker = f' class="trade-{state}"'
-        if trade.get("lookback"):
-            setup_label = f' <small>{trade["lookback"]}m {trade["setup"]}</small>'
-        elif trade.get("setup"):
-            setup_label = f' <small>{trade["setup"]}</small>'
-        else:
-            setup_label = ""
         rows.append(f'<tr{marker}><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
-                    f'<td>{name} {trade["side"]}{setup_label}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
+                    f'<td>{name} {trade["side"]}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
                     f'{levels}<td>{exit_price}</td><td>{sold}</td><td{pnl}>{net}</td></tr>')
     return (f'<div class="signal-grid"><table><thead><tr>{SIGNAL_HEADING}'
             '</tr></thead><tbody>' + "".join(reversed(rows)) + '</tbody></table></div>')

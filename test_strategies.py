@@ -114,13 +114,16 @@ class SharedBudgetTests(unittest.TestCase):
         self.assertLess(target, default_target)
         self.assertLess(extended, default_extended)
 
-    def test_signal_grid_labels_each_algo(self):
+    def test_signal_grid_keeps_strategy_details_out_of_display(self):
         start = datetime(2026, 1, 5, 9, 30, tzinfo=IST)
         quick = dict(side="CE", entry_bar=start, entry=25, setup="vwap", lookback=0)
         ranged = dict(side="PE", entry_bar=start, entry=30, setup="orb", lookback=15)
         html = signal_grid({"NIFTY": Session(trades=[quick, ranged])})
-        self.assertIn("<small>vwap</small>", html)
-        self.assertIn("<small>15m orb</small>", html)
+        self.assertIn("<td>NIFTY CE</td>", html)
+        self.assertIn("<td>NIFTY PE</td>", html)
+        self.assertNotIn("vwap", html)
+        self.assertNotIn("15m orb", html)
+        self.assertEqual((ranged["lookback"], ranged["setup"]), (15, "orb"))
 
 
 class TriggerDetection(unittest.TestCase):
