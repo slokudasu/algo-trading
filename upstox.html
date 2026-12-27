@@ -185,7 +185,7 @@ body{overflow-wrap:anywhere}
 .info{flex-wrap:wrap;justify-content:flex-end}
 .report-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .report-controls input{border:1px solid #cdd6e5;border-radius:5px;padding:4px 6px;font:12px "Segoe UI",sans-serif;color:#20365c;background:white}
-#report-status{width:min(1260px,96%);margin:6px auto;font-weight:600}
+#report-status{flex:1 1 220px;min-width:0;font-size:12px;line-height:1.35;font-weight:600;color:#38516e}
 body:not([data-live]) .report-controls{display:none}
 .alert-strip{width:min(1260px,96%);margin:0 auto 8px;padding:9px 12px;background:#e9eff9;border-radius:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .alert-strip[data-kind=watch]{background:#fff0c4;color:#794300}
@@ -338,7 +338,7 @@ nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
 .desk .chart svg{max-height:none}
 .desk main{display:contents}
 .desk .bar,.desk .overview,.desk article{grid-column:1;min-width:0}
-.desk .bar,.overview .alert-strip,.overview .windows,.overview .hits,.overview #breakdown-time,.overview #report-status{width:100%}
+.desk .bar,.overview .alert-strip,.overview .windows,.overview .hits,.overview #breakdown-time{width:100%}
 .desk aside{grid-column:2;grid-row:1/4;margin-top:10px;position:sticky;top:10px}
 .desk .chain-scroll{max-height:calc(100dvh - 150px)}
 @media(min-width:701px){
@@ -355,12 +355,48 @@ nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
  .desk .chain-scroll{max-height:65dvh}
  .overview .windows{grid-template-columns:repeat(5,minmax(0,1fr))}
 }
-.trade-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 0 4px;font-size:13px}
+.trade-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;margin:10px 0 4px;font-size:13px}
+@media(max-width:850px){#report-status{order:1;flex-basis:100%}}
 .trade-heading a{padding:5px 10px;background:#e1ebff;color:#1747ad;border-radius:6px;font-weight:600;white-space:nowrap}
+.trade-heading .trade-icon{display:inline-grid;place-items:center;padding:0;width:32px;height:32px}
+.trade-icon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.trade-heading .return-link{background:#d4f5e9;color:#00694e}
+.trade-heading .test-link{background:#eee7ff;color:#6032ad}
+.trade-heading .trade-icon:is(:hover,:focus-visible){outline:2px solid currentColor;outline-offset:1px}
+.trade-heading strong{margin-right:auto}
+#report-status:not([hidden]){flex-grow:10}
+#all-trades{width:min(1160px,96vw);max-width:96vw;max-height:90dvh;margin:auto;padding:16px;border:0;border-radius:14px;color:#182944;box-shadow:0 20px 70px #142e5440}
+#all-trades::backdrop{background:#0c203a88}
+body:has(#all-trades[open]){overflow:hidden}
+#all-trades[open]{display:flex;flex-direction:column;gap:12px}
+.report-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.report-head h2{margin:0 auto 0 0;font-size:17px}
+.report-head input{padding:5px;border:1px solid #ced8e7;border-radius:6px;font:inherit}
+.report-head button{font-size:23px;line-height:1;padding:4px 8px;cursor:pointer}
+.report-sums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.report-sums div{padding:10px 12px;background:#eef4ff;border-radius:8px;font-size:12px;font-weight:600}
+.report-sums div:first-child{background:#e6f8f1;color:#066444}
+.report-sums div:nth-child(2){background:#fff0ed;color:#a32c26}
+.report-sums output{display:block;font-size:clamp(14px,2vw,20px);font-weight:700}
+#all-trades .hits{display:flex;min-height:0;width:100%;margin:0;padding:0;overflow:hidden}
+#all-trades .signal-grid{width:100%;margin:0;overflow:auto;border:0}
+#all-trades .signal-grid table{margin:0;border-collapse:separate;border-spacing:0}
+#all-trades .signal-grid thead{position:sticky;top:0;z-index:1}
+#all-trades .signal-grid tr>*:nth-child(n){padding:8px;font-size:13px}
+#report-count{font-size:13px;color:#50627a}
+#live-hits .hit-summary,#live-hits .exit-notes{display:none}
+@media(max-height:550px){#all-trades .hits{min-height:105px}#all-trades{overflow-y:auto}}
+@media(max-width:600px){
+ #all-trades{padding:10px}
+ .report-head label{order:1;width:100%}
+ .report-sums{gap:4px}
+ .report-sums div{padding:6px}
+}
 body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-grid,#live-hits:not(:empty)+.no-entries{display:none}
 .no-entries{background:white;border:1px solid var(--line);padding:12px;text-align:center;color:var(--muted);border-radius:8px;margin-bottom:8px}
 #live-hits .hits{display:flex;flex-direction:column;min-width:0}
-#live-hits .signal-list{order:-1;margin-bottom:6px;min-width:0}
+#live-hits .signal-list{order:-1;min-width:0}
+#live-hits .hit-notice:empty{display:none}
 .sound-preview{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px;background:white;border:1px solid #ccd8eb;border-radius:8px;font-size:12px}
 .sound-preview button{cursor:pointer;padding:6px 10px;font-size:12px}
 .sound-preview button:before{content:'▶';font-size:10px}
@@ -371,10 +407,10 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 .scroll-test button{cursor:pointer;background:#1747ad;color:white;padding:6px 10px}
 .scroll-test button:disabled{background:#087443;cursor:default}
 body:has(.scroll-test) .report-controls{display:none}
-#live-hits .signal-grid{margin:0;border:0;overflow:auto;max-height:clamp(150px,26vh,215px)}
+#live-hits .signal-grid{margin:0;border:0;overflow-x:auto}
 #live-hits .signal-grid table{margin:0;border-collapse:separate;border-spacing:0}
-#live-hits .signal-grid thead{position:sticky;top:0;z-index:2}
-#live-hits .signal-grid tbody tr:first-child{position:sticky;top:var(--heading-height,0px);z-index:1;box-shadow:0 2px 4px #142e5426}
+/* Rows arrive newest first. View all reuses the entire grid outside #live-hits. */
+#live-hits .signal-grid tbody tr:not(:first-child){display:none}
 #live-hits .signal-grid tr>*:nth-child(n){padding:3px 2px;font-size:13px;line-height:1.2}
 #live-hits .signal-grid thead tr>th:nth-child(n){
     font-size:14px;font-weight:700;line-height:1.2;padding:6px 3px;
@@ -500,11 +536,34 @@ body:has(.scroll-test) .report-controls{display:none}
 .chart-tools button{min-width:32px;min-height:30px;justify-content:center;padding:3px 8px;cursor:pointer}
 .chart-tools button:hover{background:#e4edff;color:#1747ad}
 .chart-tools output{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
+.status-icons{display:flex;align-items:center;gap:5px}
+.status-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:7px;color:#d6faff;background:#ffffff12;border:1px solid #ffffff38;cursor:help}
+.status-icon:first-child,.status-icon:has([data-paused]){color:#ffe497}
+.status-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.status-icon.session-clock{width:auto;display:flex;gap:5px;padding:0 7px;white-space:nowrap;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+@media(max-width:420px){nav{flex-wrap:wrap}.status-icon.session-clock{font-size:11px;padding:0 4px}}
+.status-icon:is(:hover,:focus-visible){background:#ffffff29;outline:1px solid currentColor}
+.info .status-icon .status-label{display:none;position:fixed;z-index:1000;margin:0;padding:7px 10px;border:1px solid #425678;border-radius:7px;background:#101f3c;color:white;box-shadow:0 4px 14px #07173833;font:500 12px/1.4 "Segoe UI",sans-serif;white-space:normal;max-width:min(360px,calc(100vw - 20px));width:max-content;letter-spacing:normal;pointer-events:none}
+.status-icon[data-show] .status-label:not(:empty){display:block}
+@media(max-width:800px){nav .info{gap:5px}.status-icons{gap:4px}}
 </style></head>
 <body data-live>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
-<div class="info"><small>READ ONLY · PAPER SIGNALS</small><time>Requested @TIME</time><small id="journal">@JOURNAL</small>
-<small id="power-status" title="While the server runs, the display can turn off. Manual sleep suspends monitoring.">@POWER_STATUS</small>
+<div class="info"><div class="status-icons">
+<span class="status-icon" tabindex="0" role="img" aria-labelledby="mode-label">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+<span class="status-label" id="mode-label">READ ONLY · PAPER SIGNALS</span></span>
+<span class="status-icon session-clock" tabindex="0" role="img" aria-labelledby="session-label">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+<span id="checked-time">@CHECKED</span>
+<span class="status-label" id="session-label"><time>Requested @TIME</time></span></span>
+<span class="status-icon" tabindex="0" role="img" aria-labelledby="journal">
+<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>
+<span class="status-label" id="journal">@JOURNAL</span></span>
+<span class="status-icon" tabindex="0" role="img" aria-labelledby="power-status">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M7 5a9 9 0 1 0 10 0"/></svg>
+<span class="status-label" id="power-status">@POWER_STATUS</span></span>
+</div>
 <div class="report-controls"><label for="report-date">SL / TR</label>
 <input id="report-date" type="date" value="@DAY" max="@DAY">
 <div class="report-actions">
@@ -521,9 +580,27 @@ body:has(.scroll-test) .report-controls{display:none}
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
 <strong id="alert-message" role="status" title="TR is the initial target price. Uncapped paper trades do not automatically exit at TR.">@ALERTS</strong>
 </div>
-<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong><a href="/demo" class="test-link" title="Demo returns to live at 08:57 IST on weekdays">Test data</a><a href="/" class="return-link" title="Automatically returns at 08:57 IST on weekdays">Back to live</a></div>
-<time id="breakdown-time" @BREAKDOWN_HIDDEN></time>
+<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong>
 <div id="report-status" role="status" hidden></div>
+<a href="#all-trades" id="view-trades" class="trade-icon" aria-haspopup="dialog" aria-label="View all" title="View all">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/></svg></a>
+<a href="/demo" class="test-link trade-icon" aria-label="Test data" title="Test data · Demo returns to live at 08:57 IST on weekdays">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4 18a2 2 0 0 0 1.7 3h12.6a2 2 0 0 0 1.7-3l-6-9V3M7 14h10"/><circle cx="10" cy="17.5" r=".7" fill="currentColor" stroke="none"/><circle cx="14" cy="16.5" r="1" fill="currentColor" stroke="none"/></svg></a>
+<a href="/" class="return-link trade-icon" aria-label="Back to live" title="Back to live · Automatically returns at 08:57 IST on weekdays">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg></a></div>
+<dialog id="all-trades" aria-labelledby="report-heading">
+<div class="report-head">
+<h2 id="report-heading">All breakout signals</h2>
+<label>Date (IST) <input id="all-trades-date" type="date" required></label>
+<button type="button" aria-label="Close breakout report" autofocus>&times;</button>
+</div>
+<div class="report-sums">
+<div>Profit<output></output></div><div>Losses<output></output></div><div>Net P&amp;L<output></output></div>
+</div>
+<div id="report-count" role="status"></div>
+<div class="hits" hidden></div>
+</dialog>
+<time id="breakdown-time" @BREAKDOWN_HIDDEN></time>
 <div id="live-hits">@HITS</div>
 <div class="no-entries">No entries to display</div>
 <ol class="windows" aria-label="Paper trade targets and breakout monitoring windows in IST">@WINDOWS</ol>
@@ -871,18 +948,6 @@ function updateFragment(node, html) {
 const reportDate = document.getElementById('report-date');
 let viewingLive = true;
 const liveHits = document.getElementById('live-hits');
-// Header height changes when labels wrap on narrow screens.
-const headingObserver = new ResizeObserver(entries=>{
-    for (const {target} of entries) {
-        if (target.isConnected) liveHits.style.setProperty('--heading-height',target.getBoundingClientRect().height+'px');
-    }
-});
-function watchBreakoutHeading() {
-    headingObserver.disconnect();
-    const heading = liveHits.querySelector('.signal-grid thead');
-    if (heading) headingObserver.observe(heading);
-}
-watchBreakoutHeading();
 /* strike renderer */
 const strikeView = document.createElement('section');
 strikeView.id = 'strike-view';
@@ -1004,6 +1069,68 @@ const reportStatus = document.getElementById('report-status');
 let reportRequest = 0;
 let loadingReport = false;
 let lastLive = breakdownTime.textContent;
+const allTrades = document.getElementById('all-trades');
+const allDate = document.getElementById('all-trades-date');
+const allTable = allTrades.querySelector('.hits');
+const currency = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
+function renderAllTrades() {
+    if (!allTrades.open) return;
+    allDate.max = reportDate.max;
+    allDate.value = reportDate.value;
+    const source = liveHits.querySelector('.signal-grid');
+    const message = document.getElementById('report-count');
+    const sums = allTrades.querySelector('.report-sums');
+    const warning = !viewingLive && !reportStatus.hidden && reportStatus.textContent.includes('failed');
+    allTable.hidden = !source;
+    sums.hidden = !source;
+    if (!source) {
+        allTable.replaceChildren();
+        message.textContent = warning ? reportStatus.textContent : loadingReport ?
+            'Loading saved signals…' : lastLive && viewingLive ? lastLive : 'No breakout signals for this date.';
+        return;
+    }
+    const grid = source.cloneNode(true);
+    grid.setAttribute('aria-label','All breakout signals, newest first');
+    let profit = 0, losses = 0;
+    const closed = grid.querySelectorAll('[data-net-paise]');
+    for (const cell of closed) {
+        const value = Number(cell.dataset.netPaise);
+        if (value > 0) profit += value;
+        else losses += value;
+    }
+    const net = profit + losses;
+    const outputs = sums.querySelectorAll('output');
+    [profit,losses,net].forEach((value,i)=>outputs[i].textContent=currency.format(value/100));
+    outputs[2].style.color = net<0 ? '#a32c26' : net>0 ? '#066444' : '';
+    const count = grid.querySelectorAll('tbody tr').length;
+    const notice = warning ? reportStatus.textContent : viewingLive ? lastLive : '';
+    message.textContent = count+' total · '+closed.length+' closed · '+(count-closed.length)+
+        ' open · Totals include closed trades only.'+(notice ? ' '+notice : '');
+    const previous = allTable.firstElementChild;
+    if (previous?.isEqualNode(grid)) return;
+    const top = previous?.scrollTop || 0, left = previous?.scrollLeft || 0;
+    allTable.replaceChildren(grid);
+    grid.scrollTo(left,top);
+}
+document.getElementById('view-trades').onclick = event=>{
+    event.preventDefault();
+    allDate.disabled = !document.body.hasAttribute('data-live');
+    allTrades.showModal();
+    renderAllTrades();
+};
+allTrades.querySelector('button').onclick = ()=>allTrades.close();
+allDate.onchange = ()=>{
+    if (!allDate.validity.valid) return;
+    reportDate.value = allDate.value;
+    refreshReport(true);
+    renderAllTrades();
+};
+allTable.onclick = event=>{
+    const button = event.target.closest('.breakout-strike');
+    if (!button) return;
+    allTrades.close();
+    liveHits.querySelector('[data-trade="'+button.dataset.trade+'"]')?.click();
+};
 function displayBreakdown(markup) {
     if (liveHits.lastMarkup === markup) return;
     liveHits.lastMarkup = markup;
@@ -1011,7 +1138,6 @@ function displayBreakdown(markup) {
     if (!markup || !liveHits.firstElementChild) {
         if (liveHits.contains(strikeView)) closeStrike();
         liveHits.innerHTML = markup || '';
-        watchBreakoutHeading();
         return;
     }
     const template = document.createElement('template');
@@ -1021,17 +1147,11 @@ function displayBreakdown(markup) {
         const next = template.content.querySelector(selector);
         if (!next || current.isEqualNode(next)) continue;
         const oldGrid = current.querySelector('.signal-grid');
-        const left = oldGrid?.scrollLeft || 0, top = oldGrid?.scrollTop || 0;
-        const previousCount = oldGrid?.querySelectorAll('tbody tr').length || 0;
+        const left = oldGrid?.scrollLeft || 0;
+        const previousTrade = oldGrid?.querySelector('.breakout-strike')?.dataset.trade;
         current.replaceChildren(...next.childNodes);
         const grid = current.querySelector('.signal-grid');
-        if (selector === '.signal-list') watchBreakoutHeading();
-        if (grid) {
-            grid.scrollLeft = left;
-            const rows = grid.querySelectorAll('tbody tr');
-            const added = Math.max(0,rows.length-previousCount);
-            grid.scrollTop = top && added ? top + [...rows].slice(0,added).reduce((sum,row)=>sum+row.offsetHeight,0) : top;
-        }
+        if (grid && previousTrade === grid.querySelector('.breakout-strike')?.dataset.trade) grid.scrollLeft = left;
     }
     if (selectedOption) liveHits.querySelector(".signal-list")?.after(strikeView);
 }
@@ -1077,9 +1197,36 @@ async function refreshReport(changed = false) {
         reportStatus.hidden = false;
         reportStatus.textContent = 'MySQL update failed for ' + day + '. Retrying.';
     } finally {
-        if (request === reportRequest) loadingReport = false;
+        if (request === reportRequest) {
+            loadingReport = false;
+            renderAllTrades();
+        }
     }
 }
+const statusIcons = document.querySelectorAll('.status-icon');
+function hideStatus() {
+    for (const icon of statusIcons) icon.removeAttribute('data-show');
+}
+for (const icon of statusIcons) {
+    const label = icon.querySelector('.status-label');
+    function positionLabel() {
+        const rect = icon.getBoundingClientRect();
+        label.style.top = (rect.bottom+6)+'px';
+        label.style.left = Math.max(10,Math.min(innerWidth-label.offsetWidth-10,
+            rect.left+(rect.width-label.offsetWidth)/2))+'px';
+    }
+    function showStatus() {
+        hideStatus();
+        icon.setAttribute('data-show','');
+        positionLabel();
+    }
+    icon.onmouseenter = icon.onfocus = icon.onclick = showStatus;
+    icon.onmouseleave = icon.onblur = ()=>icon.removeAttribute('data-show');
+    icon.onkeydown = e=>{if (e.key==='Escape') hideStatus()};
+    new ResizeObserver(()=>{if (icon.hasAttribute('data-show')) positionLabel()}).observe(label);
+}
+window.addEventListener('scroll',hideStatus,{passive:true});
+window.addEventListener('resize',hideStatus);
 const soundButton = document.getElementById('sound-test');
 const previewControls = document.querySelector('.sound-preview');
 if (previewControls) {
@@ -1185,7 +1332,9 @@ function applySnapshot(data) {
     }
     const clock = document.querySelector('.info time');
     clock.toggleAttribute('data-paused', Boolean(data.signal_status) || data.quote_status === 'Awaiting fresh quotes');
-    clock.textContent = data.quote_status + ' · Checked ' + data.time.slice(-12);
+    const checked = data.time.slice(-12);
+    setText(document.getElementById('checked-time'),checked);
+    clock.textContent = data.quote_status + ' · Checked ' + checked;
     if (data.signal_status && data.signal_time !== 'Pending') {
         clock.textContent += ' · Signals as of ' + data.signal_time;
     }
@@ -1200,8 +1349,10 @@ function applySnapshot(data) {
         lastLive = 'Live data unavailable. Showing the last received breakdown.';
     }
     if (viewingLive) {
+        const changed = liveHits.lastMarkup !== liveMarkup || breakdownTime.textContent !== lastLive;
         displayBreakdown(liveMarkup);
         breakdownTime.textContent = lastLive;
+        if (changed) renderAllTrades();
     } else if (data.signal_time !== lastReportSnapshot) refreshReport();
     lastReportSnapshot = data.signal_time;
     for (const button of buttons) {

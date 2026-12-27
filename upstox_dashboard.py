@@ -761,6 +761,8 @@ def signal_grid(sessions, strikes=None):
         amount = round(trade.get("net_inr", 0), 2)
         tone = "profit" if amount > 0 else "loss" if amount < 0 else "flat"
         pnl = f' data-pnl="{tone}"' if "net_inr" in trade else ""
+        if trade.get("exit") is not None and "net_inr" in trade:
+            pnl += f' data-net-paise="{round(amount * 100)}"'
         levels = "".join(f"<td>{trade[k]:.2f}</td>" if k in trade else "<td>-</td>"
                          for k in ("stop", "active_stop", "target"))
         strike = trade.get("strike", (strikes or {}).get(name))
@@ -821,7 +823,7 @@ def render_hits(sessions, strikes=None):
             f'<th scope="col">Call / Put</th><th scope="col">Buy price · IST</th>{headers}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>'
             f'<div class="signal-list">{signal_grid(sessions, strikes)}</div>'
-            '<p>SL includes initial and trailing stops. TR means target reached. '
+            '<p class="exit-notes">SL includes initial and trailing stops. TR means target reached. '
             'Points are exit minus entry per option unit, including simulated slippage and excluding fees. '
             'Buy prices are simulated option premiums. Only closed trades count toward exit totals.</p></section>')
 
@@ -1483,6 +1485,7 @@ def render_page(data, fees, slip):
             .replace("@BREAKDOWN_HIDDEN", "" if data["hits"] else "hidden").replace("@WINDOWS", data["windows"]).replace("@HITS", data["hits"])
             .replace("@POWER_STATUS", data.get("power", ""))
             .replace("@JOURNAL", data["journal"]).replace("@TIME", data["time"])
+            .replace("@CHECKED", data["time"][-12:])
             .replace("@ALERTS", ("" if data.get("feed") in ("demo", "sample") else " / ").join(banner_text(e) for e in data.get("alerts", [])) or "No active paper setup")
             .replace("@ALERT_KIND", data["alerts"][0]["kind"] if data.get("alerts") else "")
             .replace("@SOUND", data.get("sound", "Off"))
@@ -1558,7 +1561,7 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
             trade = dict(entry_bar=stamp, strike=strike, side=side, entry=price,
                          stop=price-4, active_stop=price-4, target=price+6)
             if i == 9:
-                data.update(hits=render_hits(fixtures), total="Scroll test", alerts=[], windows="")
+                data.update(hits=render_hits(fixtures), total="Breakout test", alerts=[], windows="")
             else:
                 reason, change = (("target", 6), ("stop", -4), ("timeout", 1))[i%3]
                 trade.update(exit_bar=stamp+5*MINUTE, exit=price+change, reason=reason,
@@ -1573,7 +1576,7 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
               '<span role="status">Click to listen</span></div>')
     page = page.replace('<div class="trade-heading">', sounds + '<div class="trade-heading">')
     if scroll_test:
-        controls = ('<div class="scroll-test"><strong>Fictional breakout rows · Scroll test</strong>'
+        controls = ('<div class="scroll-test"><strong>Latest breakout · Use View all for history</strong>'
                     '<button id="simulate-breakout" type="button">Add breakout #10</button>'
                     '<a href="/demo/scroll">Reset</a></div>'
                     f'<template id="next-breakout">{render_hits(fixtures)}</template>')
