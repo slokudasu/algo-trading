@@ -74,8 +74,8 @@ class AlertTests(TestCase):
         import io, wave
         from signal_alerts import bell
         with patch("signal_alerts.threading.Thread") as worker:
-            for kind, tones in (("watch", [523]), ("entry", [659, 784]), ("danger", [988, 740, 494]),
-                                ("exit", [1175, 587]*3), ("test", [523, 659, 784])):
+            for kind, tones in (("watch", [523]), ("danger", [988, 740, 494]),
+                                ("exit", [1175, 587]*9), ("test", [523, 659, 784])):
                 audio.reset_mock()
                 SoundAlerts().play(kind)
                 worker.call_args.kwargs["target"]()
@@ -85,6 +85,24 @@ class AlertTests(TestCase):
                 for tone in tones:
                     with wave.open(io.BytesIO(bell(tone, duration))) as wav:
                         self.assertEqual(wav.getnframes()/wav.getframerate(), duration)
+
+    def test_close_repeats_three_times(self):
+        import io, wave
+        from signal_alerts import alert_sequence, preview_wav
+        pauses = [pause for pause, _ in alert_sequence("exit")]
+        self.assertEqual(pauses, [0, .06, .25, .06, .25, .06] +
+                         [.4, .06, .25, .06, .25, .06]*2)
+        with wave.open(io.BytesIO(preview_wav("exit"))) as clip:
+            self.assertAlmostEqual(clip.getnframes()/clip.getframerate(), 8.6, delta=.001)
+
+    def test_entry_confirmation(self):
+        import io, wave
+        from signal_alerts import alert_sequence, bell, preview_wav
+        self.assertEqual(list(alert_sequence("entry")), [
+            (0, bell(830, .18)), (.06, bell(830, .18)), (.14, bell(1320, .90)),
+            (.4, bell(830, .18)), (.06, bell(830, .18)), (.14, bell(1320, .90))])
+        with wave.open(io.BytesIO(preview_wav("entry"))) as clip:
+            self.assertAlmostEqual(clip.getnframes()/clip.getframerate(), 3.32)
 
     def test_confirmed_exit_plays_once(self):
         closed = self.start + 10*MINUTE

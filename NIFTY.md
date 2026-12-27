@@ -163,3 +163,27 @@ Run `python compare_exits.py paper_history --scalps` to compare the opening-rang
 The replay uses the archived opening-strike CE/PE pair for each index, with no all-strike or depth reconstruction. Missing quotes cannot authorize an entry. It uses completed candles, prior-close, spread, trend, volume, RSI and sideways checks. The simulation enters on the next minute using the higher of its open and the observed ask plus slippage. Stops and targets take priority over timeouts. Losing scalp timeouts count toward cooldowns and the three-loss halt. Each run shares ten slots across indices and includes modeled fees and slippage. Planned INR 500 risk is not a guaranteed cap on gap losses.
 
 These experiments have no live alert, order or MySQL write path. A zero-trade run supplies no win-rate estimate. Compare outcomes and drawdowns on separate later sessions before considering activation.
+
+## Offline signal experiments
+
+Run `python smart_replay.py` to compare the same opening-strike archive and
+session costs under five entry rules. No broker connection is required.
+The simulator keeps its rolling portfolio limits, entry checks and exits.
+Candidate counts are before the final trade checks and can differ across
+runs because an open position changes later opportunities.
+
+- Baseline records scores without filtering.
+- Regime requires directional movement of at least 45% of the total absolute
+  close-to-close movement over 15 minutes. A range spike above three times
+  the previous 13-bar median in the last three bars blocks entry.
+- Premium requires a close above the previous five option highs and a lower
+  opposite premium than five minutes ago.
+- Score requires 80/100. Completed five-minute EMA 9/21 alignment and a
+  retest earn 20 each. Premium breakout, relative volume above 1.5 and
+  aligned regime earn 15 each. Opposite weakness earns 10 and a valid
+  spread up to 1% earns 5. EMA points require 21 complete five-minute bars.
+- Combined requires all three filters.
+
+The score is experimental and separate from the existing scanner score.
+Drawdown uses realized net results. A dash indicates an undefined metric.
+Opening-strike results are separate from verified adjacent-strike replays.

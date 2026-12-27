@@ -904,6 +904,12 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                                             liquidity_sweep=event, flow_score=points)
                     if pre_meta:
                         metadata.update(pre_meta)
+                    if research and getattr(research, "screen", None):
+                        reason = research.screen(spot, option, pe if side == "CE" else ce,
+                                                 start, i, side, setup, metadata)
+                        if reason:
+                            reasons.append(reason)
+                            continue
                     candidates.append((name, side, option, units, metadata))
                 if not options or len(reasons) == len(options):
                     reason = reasons[0] if reasons else "no spread and premium match"

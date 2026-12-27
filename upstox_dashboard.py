@@ -7,7 +7,7 @@ import mini_signals
 from strike_scan import StrikeScan
 from live_quotes import quote as live_quote
 from market_flow import LiveFlow, latest_sweep, sweep
-from signal_alerts import SoundAlerts, live_alerts
+from signal_alerts import SoundAlerts, live_alerts, preview_wav
 import base64
 import gzip
 import hashlib
@@ -31,6 +31,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from dashboard import chart, demo, trailing_display
+from nifty import read as read_candles
 from mysql_journal import JournalError, MiniArchive, local_journal
 from nifty import PAPER_SESSIONS, entry_budget, Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, DAILY_LOSS_LIMIT, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices, PAPER_CAPITAL, MAX_PURCHASE
 from signal_strategies import PROFILES, MIN_RISK, MAX_RISK, MIN_GAIN, MAX_GAIN
@@ -50,6 +51,7 @@ INSTRUMENT_CACHE = Path(__file__).with_name("instruments.local.json")
 INSTRUMENT_TTL = 12 * 3600       # the file is rebuilt every morning
 QUOTE_TTL = 4                    # Expire before the next 20-second poll.
 TEMPLATE = Path(__file__).with_name("upstox.html").read_text(encoding="utf-8-sig")
+TEMPLATE = TEMPLATE.replace("/* strike renderer */", Path(__file__).with_name("strike_chart.js").read_text(encoding="utf8"))
 SCRIPT = TEMPLATE.split("<script>", 1)[1].split("</script>", 1)[0]
 SCRIPT_HASH = base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()
 
@@ -469,7 +471,7 @@ def chain_table(rows, spot, breaks=(), previous_close=None):
             change = f'<span class="{color}">{pct:+.2f}%</span>' if pct else "0.00%"
         streaming = ((row.get(field) or {}).get("market_data") or {}).get("streaming")
         marker = '<span title="Streaming quote within 5 seconds" style="color:#08b58a">● </span>' if streaming else ""
-        return f'<td>{marker}{amount}{flag}<small>{change}</small></td>'
+        return f'<td data-side="{side}" data-price="{price}">{marker}{amount}{flag}<small>{change}</small></td>'
 
     ordered = sorted(rows, key=lambda row: float(row["strike_price"]))
     atm = min(ordered, key=lambda row: abs(float(row["strike_price"]) - spot))
@@ -487,7 +489,7 @@ def chain_table(rows, spot, breaks=(), previous_close=None):
                        for field in fields)
         result.append(
             f'<tr class="{"atm" if row is atm else ""}">{cell(row, "CE", fields[0])}'
-            f'<th scope="row"><span>{float(row["strike_price"]):,.0f}</span>'
+            f'<th scope="row" data-strike="{float(row["strike_price"]):g}"><span>{float(row["strike_price"]):,.0f}</span>'
             f'<div class="oi">{bars}</div></th>{cell(row, "PE", fields[1])}</tr>')
     result.insert(position, line)
     return "".join(result)
@@ -514,6 +516,17 @@ def _draw_candles(candles, geometry, offset=0):
 @lru_cache(maxsize=16)
 def _completed_candles(candles, geometry):
     return _draw_candles(candles, geometry)
+
+
+def canvas_chart(bars):
+    """Send one set of candle data for the interactive main chart."""
+    if not bars:
+        return ""
+    volume = getattr(bars, "volume", {})
+    rows = [[f"{t.hour:02}:{t.minute:02}", *bars[t], volume.get(t)] for t in sorted(bars)]
+    payload = json.dumps(rows, separators=(",", ":"), allow_nan=False)
+    return ('<div role="img" aria-label="One-minute candles for the session">'
+            f'<template data-session="{min(bars).date()}">{payload}</template></div>')
 
 
 def index_chart(bars):
@@ -564,7 +577,9 @@ def index_chart(bars):
         extra = " minor" if n % 2 and n < count and count > 4 else ""
         parts.append(f'<text class="tick{extra}" x="{px:.1f}" y="{height-6}" fill="#627184" '
                      f'text-anchor="{anchor}">{times[i]:%H:%M}</text>')
+    stamps = ",".join(t.strftime("%H:%M") for t in times)
     return (f'<svg viewBox="0 0 {width} {height}" role="img" '
+            f'data-session="{times[0].date()}" data-times="{stamps}" '
             f'aria-label="One-minute candles for the session">{"".join(parts)}</svg>')
 
 
@@ -671,6 +686,66 @@ SIGNAL_HEADERS = ("Sl No", "Entry date &amp; time (IST)", "Signal", "Strike", "B
 SIGNAL_HEADING = "".join(f"<th>{label}</th>" for label in SIGNAL_HEADERS)
 
 
+def strike_rows(bars, day, *, demo_end=None):
+    volume = getattr(bars, "volume", {})
+    return [[t.strftime("%H:%M"), *bars[t],
+             volume.get(t) if demo_end is None else 100*(12+(i*17)%37)+int(abs(bars[t][3]-bars[t][0])*1800)]
+            for i, t in enumerate(sorted(bars))
+            if t.date() == day and (demo_end is None or t < demo_end)]
+
+
+def chain_chart(request, client):
+    name, side, value, expiry_text = request.split("/")
+    day = datetime.now(IST).date()
+    strike = float(value)
+    if side not in ("CE", "PE") or not 0 < strike < 1_000_000:
+        raise ValueError
+    if name == "CRUDEOILM":
+        expiry, _, contracts = crude_mini.contracts_for(day)
+    else:
+        expiry, contracts = client.contracts(day, INDICES[name])
+    if expiry.isoformat() != expiry_text:
+        raise ValueError
+    key = next((c["instrument_key"] for c in contracts if c["instrument_type"] == side
+                and float(c["strike_price"]) == strike), None)
+    if not key:
+        raise ValueError
+    bars, session = client.last_session(key, day)
+    return dict(rows=strike_rows(bars, session), day=session.isoformat())
+
+
+def strike_chart(request):
+    day_text, name, side, value, clock = request.split("/")
+    day = date.fromisoformat(day_text)
+    today = datetime.now(IST).date()
+    strike = float(value)
+    if (day > today or name not in INDICES or side not in ("CE", "PE")
+            or not 0 < strike < 1_000_000 or len(clock) != 4 or not clock.isdigit()):
+        raise ValueError
+    stamp = datetime.strptime(clock, "%H%M") - MINUTE
+    folder = paper_history.ROOT / day.isoformat()
+    if day < today:
+        # Historical lookups must never silently roll to the current expiry.
+        opening = list(folder.glob(f"{name}-????-??-??-{strike:g}.json"))
+        path = folder / (("sensex_" if name == "SENSEX" else "") + side.lower() + ".json")
+        if len(opening) == 1 and path.is_file():
+            return strike_rows(read_candles(path), day)
+        files = list((folder / "chain").glob(f"{name}-????-??-??-{stamp:%H%M}.json"))
+        if len(files) != 1:
+            return ""
+        picks = json.loads(files[0].read_text(encoding="utf8"))[side]
+        key = next((p[2] for p in picks if p[0] == strike), None)
+        if not key:
+            return ""
+    client = Market(DEFAULT_TOKEN)
+    client.reload_credentials()
+    if day == today:
+        _, contracts = client.contracts(day, INDICES[name])
+        key = next((c["instrument_key"] for c in contracts if c["instrument_type"] == side
+                    and float(c["strike_price"]) == strike), None)
+    return strike_rows(client.candles(key, day, historical=day < today), day) if key else []
+
+
 def signal_grid(sessions, strikes=None):
     trades = sorted(((t["entry_bar"], name, t) for name, day in sessions.items()
                      for t in day.trades if "entry_bar" in t), key=lambda item: item[0])
@@ -690,6 +765,11 @@ def signal_grid(sessions, strikes=None):
                          for k in ("stop", "active_stop", "target"))
         strike = trade.get("strike", (strikes or {}).get(name))
         contract = f"{strike:,.0f}" if strike else "-"
+        if strike and name in INDICES and trade["side"] in ("CE", "PE"):
+            code = f'{when:%Y-%m-%d}/{name}/{trade["side"]}/{float(strike):g}/{when:%H%M}'
+            contract = (f'<button type="button" class="breakout-strike" data-trade="{code}" '
+                        f'aria-label="Show {name} {contract} {trade["side"]} chart at {when:%H:%M}">'
+                        f'{contract}</button>')
         state = {"target": "target", "stop": "stop", "trailing": "stop",
                  "timeout": "partial", "reversal": "partial"}.get(trade.get("reason"), "open")
         marker = f' class="trade-{state}"'
@@ -936,7 +1016,7 @@ def live_display(data, seeds, flow, now):
             bars[minute] = opened, high, low, spot
             status = f"Live index {stamp:%H:%M:%S} IST"
             item["chart"] = (f'<div class="row caption">Index · 1 min candles<b>{status} · forming</b></div>'
-                             f'<div class="chart">{index_chart(bars)}</div>')
+                             f'{canvas_chart(bars)}')
         fresh_count = 0
         premium = ""
         updated = []
@@ -1277,7 +1357,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 label = "Pre-open samples"
             chart_html = (f'<div class="row caption">Index · 1 min candles<b>'
                           f'{label} · {chart_days[name]:%a %d %b %Y}</b></div>'
-                          f'<div class="chart">{index_chart(charts[name])}</div>')
+                          f'{canvas_chart(charts[name])}')
         indices[name] = dict(price=prices.get(name, "\u2014"), expiry=expiries.get(name, "\u2014"),
                              chain=chains.get(name, '<tr><td colspan="3">Unavailable</td></tr>'),
                              signal=signal, chart=chart_html)
@@ -1350,7 +1430,7 @@ def mini_snapshot(market, detailed, paper=None):
         bars, session_day = market.last_session(key, now.date())
         if bars:
             result["chart"] = (f'<div class="row caption">MCX future · 1 min<b>{session_day:%d %b %Y} IST</b></div>'
-                               f'<div class="chart">{index_chart(bars)}</div>')
+                               f'{canvas_chart(bars)}')
     except (DataError, OSError, HTTPException, ValueError, KeyError):
         result["chart"] = "<p>Futures chart unavailable.</p>"
     stats = future.get("ohlc") or {}
@@ -1407,7 +1487,6 @@ def render_page(data, fees, slip):
             .replace("@ALERT_KIND", data["alerts"][0]["kind"] if data.get("alerts") else "")
             .replace("@SOUND", data.get("sound", "Off"))
             .replace("@DAY", data["day"])
-            .replace("@PLAN", "" if data.get("feed") in ("paper", "sample") else "hidden")
             .replace("@CAPITAL", f"₹{PAPER_CAPITAL:,} capital · ₹{MAX_PURCHASE:,} purchase cap per trade"
                      if data.get("feed") in ("paper", "sample") else "₹10,000 demo capital")
             .replace("@BUDGET", f"{DAILY_LOSS_LIMIT:,}" if data.get("feed") in ("paper", "sample") else "2,000")
@@ -1416,7 +1495,7 @@ def render_page(data, fees, slip):
             .replace("@FEES", f"{fees:.2f}").replace("@SLIP", f"{slip:.2f}"))
 
 
-def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=False):
+def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=False, scroll_test=False):
     """Fictional sessions with non-overlapping call and put breakouts."""
     spot, ce, pe = demo(1)
     start = min(spot)
@@ -1469,7 +1548,42 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
 
     data = snapshot_data(SampleMarket(), start + minutes * MINUTE, fees, slip, journal=journal,
                          feed="sample" if paper_plan else "demo", index_closes={INDEX: 24900, INDICES["SENSEX"]: 82300})
+    if scroll_test:
+        # UI fixtures only. Never feed these entries into the scanner or journal.
+        fixtures = {name: Session() for name in INDICES}
+        for i in range(10):
+            name, strike, side = ("NIFTY", 25000, "CE") if i%2 == 0 else ("SENSEX", 82000, "PE")
+            stamp = start + (21 + 13*i)*MINUTE
+            price = session[name+side][stamp][0]
+            trade = dict(entry_bar=stamp, strike=strike, side=side, entry=price,
+                         stop=price-4, active_stop=price-4, target=price+6)
+            if i == 9:
+                data.update(hits=render_hits(fixtures), total="Scroll test", alerts=[], windows="")
+            else:
+                reason, change = (("target", 6), ("stop", -4), ("timeout", 1))[i%3]
+                trade.update(exit_bar=stamp+5*MINUTE, exit=price+change, reason=reason,
+                             net_inr=change*(50 if name=="NIFTY" else 20)-fees)
+            fixtures[name].trades.append(trade)
     page = render_page(data, fees, slip)
+    sounds = ('<div class="sound-preview" role="group" aria-label="Test trade sounds">'
+              '<strong>Test sounds</strong>'
+              '<button data-tone="watch">Watch trade</button>'
+              '<button data-tone="entry">Entry trade</button>'
+              '<button data-tone="exit">Close trade</button>'
+              '<span role="status">Click to listen</span></div>')
+    page = page.replace('<div class="trade-heading">', sounds + '<div class="trade-heading">')
+    if scroll_test:
+        controls = ('<div class="scroll-test"><strong>Fictional breakout rows · Scroll test</strong>'
+                    '<button id="simulate-breakout" type="button">Add breakout #10</button>'
+                    '<a href="/demo/scroll">Reset</a></div>'
+                    f'<template id="next-breakout">{render_hits(fixtures)}</template>')
+        page = page.replace('<div id="live-hits">', controls + '<div id="live-hits">')
+    samples = "".join(
+        f'<template data-sample="{name}/{side}/{strike}">'
+        + json.dumps(strike_rows(session[name+side], start.date(), demo_end=start+minutes*MINUTE))
+        + '</template>'
+        for name, strike in (("NIFTY", 25000), ("SENSEX", 82000)) for side in ("CE", "PE"))
+    page = page.replace("</body>", samples + "</body>")
     return (page.replace('<body data-live>', '<body>')
             .replace("READ ONLY · PAPER SIGNALS", "OFFLINE DEMO · SYNTHETIC DATA")
             .replace("<time>Requested ", "<time>Sample session · ")
@@ -1581,8 +1695,8 @@ def serve(market, args, journal=None):
     sound = SoundAlerts()
 
     @lru_cache(maxsize=1)
-    def demo_page():
-        return preview(40, .05, minutes=152, paper_plan=True).encode()
+    def demo_page(scroll_test=False):
+        return preview(40, .05, minutes=152, paper_plan=True, scroll_test=scroll_test).encode()
 
     # MCX quote work never blocks the paper scanner or shares its mutable feed state.
     mini_sound = SoundAlerts()
@@ -1709,8 +1823,27 @@ def serve(market, args, journal=None):
                     item = dict(item, paper=scanner[1]["paper"] if scanner else "Waiting for paper scanner")
                 self.send_body(json.dumps(item, ensure_ascii=False).encode(), "application/json", stale=stale)
                 return
-            if self.path == "/demo":
-                self.send_body(demo_page(), "text/html")
+            if self.path.startswith("/api/chain-chart/"):
+                try:
+                    client = Market(DEFAULT_TOKEN)
+                    client.reload_credentials()
+                    result = chain_chart(self.path.removeprefix("/api/chain-chart/"), client)
+                except (ValueError, KeyError, TypeError, IndexError, OSError, HTTPException, DataError):
+                    result = {"rows": []}
+                self.send_body(json.dumps(result).encode(), "application/json")
+                return
+            if self.path.startswith("/api/strike/"):
+                try:
+                    rows = strike_chart(self.path.removeprefix("/api/strike/"))
+                except (ValueError, KeyError, TypeError, IndexError, OSError, HTTPException, DataError):
+                    rows = []
+                self.send_body(json.dumps({"rows": rows or []}).encode(), "application/json")
+                return
+            if self.path in ("/demo/watch.wav", "/demo/entry.wav", "/demo/exit.wav"):
+                self.send_body(preview_wav(Path(self.path).stem), "audio/wav")
+                return
+            if self.path in ("/demo", "/demo/scroll"):
+                self.send_body(demo_page(self.path == "/demo/scroll"), "text/html")
                 return
             if self.path.startswith("/api/breakdown/"):
                 try:
@@ -1785,7 +1918,7 @@ def serve(market, args, journal=None):
             self.send_header("Content-Type", content_type + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; "
+            self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; media-src 'self'; style-src 'unsafe-inline'; "
                              f"script-src 'sha256-{SCRIPT_HASH}'; frame-ancestors 'none'")
             self.end_headers()
             try:

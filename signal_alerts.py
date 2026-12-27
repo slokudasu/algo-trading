@@ -76,7 +76,7 @@ def live_alerts(sessions, now):
     return events
 
 
-PATTERNS = {"watch": (523,), "entry": (659, 784), "danger": (988, 740, 494),
+PATTERNS = {"watch": (523,), "entry": (830, 830, 1320), "danger": (988, 740, 494),
             "exit": (1175, 587, 1175, 587, 1175, 587),
             "test": (523, 659, 784)}
 
@@ -99,6 +99,37 @@ def bell(frequency, duration=1.2):
     return out.getvalue()
 
 
+def alert_sequence(kind):
+    if kind == "entry":
+        # Repeat the complete confirmation with a pause between the two groups.
+        for first_pause in (0, .4):
+            for tone, pause, duration in zip(PATTERNS[kind], (first_pause, .06, .14), (.18, .18, .90)):
+                yield pause, bell(tone, duration)
+        return
+    if kind == "exit":
+        for first_pause in (0, .4, .4):
+            for index, tone in enumerate(PATTERNS[kind]):
+                pause = first_pause if not index else (.06 if index % 2 else .25)
+                yield pause, bell(tone, .32)
+        return
+    for index, tone in enumerate(PATTERNS[kind]):
+        pause = 0 if not index else (1.1 if kind == "test" and index == 1 else .35)
+        yield pause, bell(tone)
+
+
+@lru_cache(maxsize=3)
+def preview_wav(kind):
+    """Join the monitor's bells and pauses into a single browser clip."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as clip:
+        clip.setparams((1, 2, 22050, 0, "NONE", "none"))
+        for pause, sound in alert_sequence(kind):
+            clip.writeframesraw(bytes(2 * round(pause * 22050)))
+            with wave.open(io.BytesIO(sound), "rb") as source:
+                clip.writeframesraw(source.readframes(source.getnframes()))
+    return out.getvalue()
+
+
 class SoundAlerts:
     def __init__(self):
         self.error = False
@@ -118,15 +149,11 @@ class SoundAlerts:
         def chime():
             with self.lock:
                 try:
-                    for index, tone in enumerate(PATTERNS[kind]):
-                        if index:
-                            if kind == "exit":
-                                time.sleep(.06 if index % 2 else .25)
-                            else:
-                                time.sleep(1.1 if kind == "test" and index == 1 else .35)
+                    for pause, sound in alert_sequence(kind):
+                        if pause:
+                            time.sleep(pause)
                         if winsound is None:
                             return
-                        sound = bell(tone, .32) if kind == "exit" else bell(tone)
                         winsound.PlaySound(sound, winsound.SND_MEMORY)
                     self.error = False
                 except (RuntimeError, OSError):

@@ -227,8 +227,8 @@ nav{padding-block:5px}
 .total span:last-child{color:#132e5c;font-weight:700}
 .alert-strip{border-radius:10px;padding:5px 12px;margin-bottom:6px;row-gap:4px}
 .alert-strip[data-kind=""]{background:#dceaff;color:#14397e;box-shadow:inset 4px 0 #3466ec}
-#alert-message .trade-headline{font-size:clamp(22px,2.1vw,32px);font-weight:900;line-height:1.35;vertical-align:middle;text-wrap:balance}
-#alert-message{min-width:0;font-size:15px;font-variant-numeric:tabular-nums}
+#alert-message .trade-headline{font-size:clamp(14px,1.35vw,19px);font-weight:750;line-height:1.25;vertical-align:middle;text-wrap:balance}
+#alert-message{min-width:0;font-size:12px;font-variant-numeric:tabular-nums}
 .alert-strip.new-entry{outline:3px solid #ffc44d;outline-offset:2px}
 #alert-message:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:9px}
 article,.chain,.hits,.windows li{box-shadow:0 3px 12px #1c3d750b,0 1px 2px #1c3d7508}
@@ -361,26 +361,27 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 .no-entries{background:white;border:1px solid var(--line);padding:12px;text-align:center;color:var(--muted);border-radius:8px;margin-bottom:8px}
 #live-hits .hits{display:flex;flex-direction:column;min-width:0}
 #live-hits .signal-list{order:-1;margin-bottom:6px;min-width:0}
-#live-hits .signal-grid{margin:0;border:0}
+.sound-preview{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px;background:white;border:1px solid #ccd8eb;border-radius:8px;font-size:12px}
+.sound-preview button{cursor:pointer;padding:6px 10px;font-size:12px}
+.sound-preview button:before{content:'▶';font-size:10px}
+.sound-preview button[aria-pressed=true]:before{content:'■'}
+.sound-preview span{color:#526684}
+.scroll-test{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff2cd;color:#684500;padding:8px;font-size:13px}
+.scroll-test strong{margin-right:auto}
+.scroll-test button{cursor:pointer;background:#1747ad;color:white;padding:6px 10px}
+.scroll-test button:disabled{background:#087443;cursor:default}
+body:has(.scroll-test) .report-controls{display:none}
+#live-hits .signal-grid{margin:0;border:0;overflow:auto;max-height:clamp(150px,26vh,215px)}
+#live-hits .signal-grid table{margin:0;border-collapse:separate;border-spacing:0}
+#live-hits .signal-grid thead{position:sticky;top:0;z-index:2}
+#live-hits .signal-grid tbody tr:first-child{position:sticky;top:var(--heading-height,0px);z-index:1;box-shadow:0 2px 4px #142e5426}
 #live-hits .signal-grid tr>*:nth-child(n){padding:3px 2px;font-size:13px;line-height:1.2}
 #live-hits .signal-grid thead tr>th:nth-child(n){
     font-size:14px;font-weight:700;line-height:1.2;padding:6px 3px;
     white-space:normal;overflow-wrap:normal;word-break:normal;text-wrap:balance;color:#142e54;
 }
-.risk-strip{display:grid;container-type:inline-size;grid-template-columns:repeat(4,auto);row-gap:5px;padding:7px 0;margin:0 0 6px;border-radius:9px;background:#122642;color:#bccfe8;font-size:11px;font-weight:600}
-.risk-strip div{padding:0 6px;border-left:1px solid #38506e;white-space:nowrap;text-align:center}
-.risk-strip div:first-child{border:0}
-.risk-strip b{display:inline;font-size:13px;font-weight:750;color:#fff;font-variant-numeric:tabular-nums}
-@container (max-width:745px){
- .risk-strip div{grid-column:span 2}
- .risk-strip div:nth-child(3){border:0}
-}
-@container (max-width:435px){
- .risk-strip div:nth-child(n){grid-column:1/-1;border:0}
-}
-.risk-strip div:nth-child(even) b{color:#7ce6c0}
 .desk .bar{padding:6px 0;gap:5px}
-.desk .alert-strip{padding:5px 8px;gap:5px;margin-bottom:5px}
+.desk .alert-strip{padding:3px 8px;gap:4px;margin-bottom:4px;border-radius:7px}
 .desk .windows{gap:4px;margin-bottom:4px}
 .desk .windows li{padding:4px 6px;font-size:12px}
 .desk .trade-heading{margin:5px 0 3px}
@@ -464,7 +465,41 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 @keyframes strategy-scroll{to{transform:translateX(calc(-100% / 3))}}
 @media(max-width:1100px){.desk .switch button{flex:0 0 auto;padding-inline:10px}}
 @media(max-width:540px){.desk .switch button{padding-inline:4px}.strategy-scroll{font-size:13px}}
+.desk .switch button:is([aria-controls="NIFTY"],[aria-controls="SENSEX"]){
+    padding:4px 10px;gap:7px;min-height:30px;font-size:12px;line-height:1.2;border-radius:6px
+}
+.desk .switch button:is([aria-controls="NIFTY"],[aria-controls="SENSEX"]) strong{font-size:15px}
+@media(max-width:700px){
+    .desk .switch button:is([aria-controls="NIFTY"],[aria-controls="SENSEX"]){padding:3px 5px;gap:1px;font-size:11px}
+    .desk .switch button:is([aria-controls="NIFTY"],[aria-controls="SENSEX"]) strong{font-size:13px}
+}
 @media(prefers-reduced-motion:reduce){.strategy-scroll{overflow-x:auto}.strategy-track{animation:none}.strategy-track [aria-hidden]{display:none}}
+.signal-grid .breakout-strike{display:inline-block;color:inherit;background:transparent;font:inherit;font-weight:700;border:0;padding:3px 5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.signal-grid .breakout-strike:hover,.signal-grid .breakout-strike:focus-visible{background:white;color:#1747ad}
+.chain [data-side],.chain [data-strike]{cursor:pointer}
+.chain .selected-contract,.chain [role=button]:focus-visible{outline:2px solid #58cbff;outline-offset:-2px}
+.terminal-plot .strike-title{gap:5px;flex-wrap:wrap}
+.terminal-plot .strike-title strong{margin-right:auto}
+.terminal-plot .strike-title button{padding:4px 9px;cursor:pointer}
+.terminal-plot .strike-title button[aria-pressed=true]{background:#1747ad;color:white}
+.terminal-plot .strike-title span{font-size:11px;color:#65718a}
+.terminal-plot{order:-1;min-width:0;border:1px solid #dbe4ef;border-radius:10px;margin:2px 0 10px;background:white;overflow:hidden}
+.terminal-plot .strike-title{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:#f5f8fc;font-size:13px;color:#254267}
+.terminal-plot button.close-chart{padding:0 8px;line-height:28px;font-size:21px;cursor:pointer}
+.terminal-plot .strike-body{padding:6px;font-size:13px}
+.terminal-plot:fullscreen{display:flex;flex-direction:column;border:0;border-radius:0}
+.terminal-plot:fullscreen .strike-body{flex:1;display:flex;flex-direction:column;min-height:0}
+.terminal-plot canvas{flex:1;width:100%;height:clamp(290px,45vh,460px);min-height:0;display:block;touch-action:none;cursor:crosshair}
+.terminal-plot .strike-title{background:white;border-bottom:1px solid #e5e9ef}
+.terminal-plot .readout{font:12px/1.7 system-ui;font-variant-numeric:tabular-nums;padding:2px 6px;color:#485269}
+.terminal-plot .chart-tools{background:white;flex-wrap:wrap;border-top:1px solid #edf0f5}
+.terminal-plot .chart-tools button[aria-pressed=true]{background:#e0f8f1;color:#007960}
+.chart svg{touch-action:pan-y;user-select:none;cursor:grab}
+.chart svg.dragging{cursor:grabbing}
+.chart-tools{display:flex;align-items:center;justify-content:flex-end;gap:5px;padding:3px 5px;background:#f5f8fc;color:#526684;font:12px "Segoe UI",sans-serif}
+.chart-tools button{min-width:32px;min-height:30px;justify-content:center;padding:3px 8px;cursor:pointer}
+.chart-tools button:hover{background:#e4edff;color:#1747ad}
+.chart-tools output{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
 </style></head>
 <body data-live>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
@@ -483,10 +518,6 @@ body[data-live] .return-link,body:not([data-live]) .test-link,#live-hits .hit-gr
 <div class="strategy-scroll" tabindex="0" aria-label="Signal strategies"><div class="strategy-track"><span>@STRATEGIES</span><span aria-hidden="true">@STRATEGIES</span><span aria-hidden="true">@STRATEGIES</span></div></div>
 </div><div class="total">@TOTAL</div></div>
 <div class="overview">
-<div class="risk-strip" @PLAN aria-label="Paper trade plan">
-<div>Risk / trade : <b>₹700–₹1,000</b></div><div>Net target / trade : <b>₹1,000–₹1,200</b></div>
-<div>Daily loss budget : <b>₹5,000</b></div><div>10 target exits : <b>₹10,000–₹12,000</b></div>
-</div>
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
 <strong id="alert-message" role="status" title="TR is the initial target price. Uncapped paper trades do not automatically exit at TR.">@ALERTS</strong>
 </div>
@@ -657,6 +688,7 @@ if (miniPanel) {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) updateMini(); });
 }
 function selectIndex(id) {
+    if (document.getElementById('strike-view') && selectedOption.panel.id!==id) closeStrike();
     document.querySelector('.desk').classList.toggle('mini-market', id === 'CRUDEOILM');
     for (const button of buttons) {
         const panel = document.getElementById(button.getAttribute('aria-controls'));
@@ -689,38 +721,297 @@ for (const button of buttons) button.addEventListener('click', () => {
 });
 window.addEventListener('hashchange', fromHash);
 fromHash();
+function enableCharts(root, saved = new Map()) {
+    root.querySelectorAll('.chart > svg').forEach((svg,index) => {
+        const chart = svg.parentElement, times = svg.dataset.times?.split(',');
+        const key = index + ':' + (svg.dataset.session || svg.querySelector('title')?.textContent);
+        const state = saved.get(key) || {zoom:1, offset:0};
+        chart.viewport = {key,state};
+        const left = times ? 6 : 20, width = times ? 818 : 755;
+        const max = Math.max(1,Math.min(80,(times?.length || svg.querySelectorAll('title').length)/4));
+        const group = () => document.createElementNS(svg.namespaceURI,'g');
+        const frame = group(), plot = group();
+        frame.style.clipPath = 'inset(0 '+(900-left-width)+'px 0 '+left+'px)';
+        for (const child of [...svg.children]) {
+            if (!child.matches('.axis,.tick')) plot.append(child);
+        }
+        frame.append(plot);
+        svg.prepend(frame);
+        const ticks = [...svg.querySelectorAll('.tick')];
+        const markers = [...plot.querySelectorAll('text,circle')];
+        const tools = document.createElement('div');
+        tools.className = 'chart-tools';
+        tools.title = 'Drag to scroll · Wheel or pinch to zoom · Double-click to reset';
+        const label = document.createElement('output');
+        const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
+        function draw(z,offset) {
+            state.zoom = z;
+            state.offset = clamp(offset,0,z-1);
+            const shift = left*(1-z)-width*state.offset;
+            plot.setAttribute('transform','translate('+shift+' 0) scale('+z+' 1)');
+            for (const el of markers) {
+                const x = Number(el.getAttribute('x') || el.getAttribute('cx'));
+                el.setAttribute('transform','translate('+x+' 0) scale('+1/z+' 1) translate('+(-x)+' 0)');
+            }
+            ticks.forEach((tick,i) => {
+                const f = i/Math.max(1,ticks.length-1);
+                tick.textContent = times[clamp(Math.floor((state.offset+f)*times.length/z),0,times.length-1)];
+                tick.setAttribute('x',left+width*f);
+            });
+            label.textContent = Number(z.toFixed(1))+'×';
+        }
+        function zoom(factor,focus=.5) {
+            const z = clamp(state.zoom*factor,1,max);
+            draw(z,(state.offset+focus)*z/state.zoom-focus);
+        }
+        function button(title,text,action) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.title = title;
+            b.setAttribute('aria-label',title);
+            b.textContent = text;
+            b.onclick = action;
+            tools.append(b);
+        }
+        button('Earlier candles','‹',()=>draw(state.zoom,state.offset-.5));
+        button('Zoom out','−',()=>zoom(.75));
+        tools.append(label);
+        button('Zoom in','+',()=>zoom(4/3));
+        button('Later candles','›',()=>draw(state.zoom,state.offset+.5));
+        button('Reset chart','Reset',()=>draw(1,0));
+        chart.append(tools);
+        svg.ondblclick = ()=>draw(1,0);
+        const position = e => (new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x-left)/width;
+        svg.addEventListener('wheel', e => {
+            e.preventDefault();
+            if (Math.abs(e.deltaX)>Math.abs(e.deltaY) || e.shiftKey)
+                draw(state.zoom,state.offset+(e.deltaX || e.deltaY)/500);
+            else zoom(Math.exp(-clamp(e.deltaY*(e.deltaMode ? 16 : 1),-200,200)/450),clamp(position(e),0,1));
+        },{passive:false});
+        const pointers = new Map();
+        svg.onpointerdown = e => {
+            if (e.button || pointers.size>=2) return;
+            svg.setPointerCapture(e.pointerId);
+            pointers.set(e.pointerId,position(e));
+            svg.classList.add('dragging');
+        };
+        svg.onpointermove = e => {
+            if (!pointers.has(e.pointerId)) return;
+            const old = pointers.get(e.pointerId), next = position(e);
+            pointers.set(e.pointerId,next);
+            if (pointers.size===1) draw(state.zoom,state.offset+old-next);
+            else {
+                const other = pointers.get([...pointers.keys()].find(id=>id!==e.pointerId));
+                zoom(Math.abs(next-other)/Math.max(.001,Math.abs(old-other)),other);
+            }
+        };
+        svg.onlostpointercapture = svg.onpointercancel = svg.onpointerup = e => {
+            pointers.delete(e.pointerId);
+            if (!pointers.size) svg.classList.remove('dragging');
+        };
+        draw(state.zoom,state.offset);
+    });
+}
+function renderMainChart(node, source) {
+    const data = source.querySelector('template[data-session]');
+    if (!data) {
+        node.plot?.destroy();
+        node.plot = null;
+        node.candleData = null;
+        return false;
+    }
+    const session = data.dataset.session;
+    const payload = data.content.textContent;
+    const caption = source.querySelector('.caption b')?.textContent || session;
+    const name = node.closest('main').id;
+    const title = (name==='NIFTY'?'NIFTY 50':name)+' · 1m';
+    if (!node.plot || node.session!==session) {
+        node.plot?.destroy();
+        node.session = session;
+        node.candleData = null;
+        node.innerHTML = '<section class="terminal-plot"><div class="strike-title"><strong></strong><span></span></div><div class="strike-body"></div></section>';
+        node.querySelector('strong').textContent = title;
+        node.plot = createStrikePlot(node.querySelector('.strike-body'),title,'',false);
+    }
+    setText(node.querySelector('.strike-title span'),caption);
+    if (node.candleData !== payload) {
+        node.plot.update(JSON.parse(payload));
+        node.candleData = payload;
+    }
+    return true;
+}
+document.querySelectorAll('.chart-content').forEach(node=>renderMainChart(node,node));
+enableCharts(document);
 function updateFragment(node, html) {
     if (node.lastMarkup === html) return false;
     const copy = node.cloneNode(false);
     copy.innerHTML = html;
+    if (node.matches('.chart-content') && renderMainChart(node,copy)) {
+        node.lastMarkup = html;
+        return true;
+    }
     if (node.classList.contains('windows')) {
         [...node.children].forEach((row, index) => {
             const next = copy.children[index]?.querySelector('details.counts');
             if (next && row.querySelector('details.counts[open]')) next.open = true;
         });
     }
-    if (!node.isEqualNode(copy)) node.replaceChildren(...copy.childNodes);
+    if (!node.isEqualNode(copy)) {
+        const saved = new Map();
+        node.querySelectorAll('.chart').forEach(chart => {
+            if (chart.viewport) saved.set(chart.viewport.key,chart.viewport.state);
+        });
+        node.replaceChildren(...copy.childNodes);
+        enableCharts(node,saved);
+        if (node.matches('.chain tbody')) prepareChain(node);
+    }
     node.lastMarkup = html;
     return true;
 }
 const reportDate = document.getElementById('report-date');
 let viewingLive = true;
 const liveHits = document.getElementById('live-hits');
+// Header height changes when labels wrap on narrow screens.
+const headingObserver = new ResizeObserver(entries=>{
+    for (const {target} of entries) {
+        if (target.isConnected) liveHits.style.setProperty('--heading-height',target.getBoundingClientRect().height+'px');
+    }
+});
+function watchBreakoutHeading() {
+    headingObserver.disconnect();
+    const heading = liveHits.querySelector('.signal-grid thead');
+    if (heading) headingObserver.observe(heading);
+}
+watchBreakoutHeading();
+/* strike renderer */
+const strikeView = document.createElement('section');
+strikeView.id = 'strike-view';
+strikeView.className = 'terminal-plot';
+strikeView.innerHTML = '<div class="strike-title"><strong></strong><button data-kind="CE">CE</button><button data-kind="PE">PE</button><button type="button" class="close-chart" aria-label="Close strike chart" title="Close chart">&times;</button></div><div class="strike-body"></div>';
+const strikeBody = strikeView.querySelector('.strike-body');
+let selectedOption, strikeTimer, strikeRequest, strikePlot;
+function closeStrike() {
+    strikePlot?.destroy();
+    strikePlot = null;
+    clearTimeout(strikeTimer);
+    strikeRequest?.abort();
+    selectedOption = null;
+    strikeView.remove();
+    strikeBody.replaceChildren();
+    markSelection();
+}
+strikeView.querySelector('.close-chart').onclick = closeStrike;
+function markSelection() {
+    document.querySelectorAll('.chain .selected-contract').forEach(el=>el.classList.remove('selected-contract'));
+    if (!selectedOption || selectedOption.trade) return;
+    const {panel,strike,side} = selectedOption;
+    const cell = panel.querySelector('[data-strike="'+strike+'"]');
+    cell?.classList.add('selected-contract');
+    cell?.parentElement.querySelector('[data-side="'+side+'"]')?.classList.add('selected-contract');
+}
+function prepareChain(root) {
+    root.querySelectorAll('[data-side],[data-strike]').forEach(cell=>{
+        const strike = cell.parentElement.querySelector('[data-strike]').dataset.strike;
+        cell.tabIndex = 0;
+        cell.setAttribute('role','button');
+        cell.title = 'Show '+strike+' '+(cell.dataset.side || 'CE / PE')+' chart';
+        cell.setAttribute('aria-label',cell.title);
+    });
+    if (selectedOption && !selectedOption.trade && selectedOption.panel.querySelector('.chain .expiry').textContent.trim()!==selectedOption.expiry) closeStrike();
+    markSelection();
+}
+function openOption(panel,strike,side,trade=null) {
+    closeStrike();
+    const name = panel.id;
+    const expiry = panel.querySelector('.chain .expiry').textContent.trim();
+    const [d,m,y] = expiry.split(' ');
+    const month = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ').indexOf(m)+1;
+    const iso = y+'-'+String(month).padStart(2,'0')+'-'+d;
+    selectedOption = {panel,strike,side,expiry,trade};
+    markSelection();
+    const list = liveHits.querySelector('.signal-list');
+    if (list) list.after(strikeView);
+    else document.querySelector('.no-entries').after(strikeView);
+    strikeView.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===side));
+    const entry = trade && trade.side===side ? trade.time : '';
+    const title = name+' '+(trade ? trade.day : expiry)+' · '+Number(strike).toLocaleString('en-IN')+' '+side+' · 1m'
+        +(entry ? ' · Entry '+entry.slice(0,2)+':'+entry.slice(2)+' IST' : '');
+    const url = trade ? '/api/strike/'+[trade.day,name,side,strike,trade.time].join('/')
+                      : '/api/chain-chart/'+[name,side,strike,iso].join('/');
+    const heading = strikeView.querySelector('strong');
+    heading.textContent = title;
+    strikeBody.textContent = 'Loading one-minute candles...';
+    const controller = strikeRequest = new AbortController();
+    const sample = document.querySelector('template[data-sample^="'+name+'/'+side+'/"]');
+    async function refresh() {
+        let rows = [], day;
+        try {
+            if (sample) {
+                rows = JSON.parse(sample.content.textContent);
+                if (!trade) {
+                    const cell = panel.querySelector('[data-strike="'+strike+'"]').parentElement.querySelector('[data-side="'+side+'"]');
+                    const factor = Number(cell.dataset.price)/rows.at(-1)[4];
+                    rows = rows.map(([t,o,h,l,c,v])=>[t,o*factor,h*factor,l*factor,c*factor,v]);
+                }
+                day = 'Demo';
+            } else {
+                const response = await fetch(url,{signal:controller.signal,cache:'no-store'});
+                if (response.ok) ({rows,day}=await response.json());
+            }
+        } catch { rows=[]; }
+        if (controller.signal.aborted) return;
+        if (rows.length) {
+            heading.textContent = day ? title+' · '+day : title;
+            if (!strikePlot) strikePlot = createStrikePlot(strikeBody,title,entry,!!sample);
+            strikePlot.update(rows);
+        } else {
+            strikePlot?.destroy();
+            strikePlot = null;
+            strikeBody.textContent = 'One-minute candles unavailable for this contract.';
+        }
+        // Refresh just after each minute closes, independent of when the chart opened.
+        if (!sample && (!trade || trade.day===reportDate.max))
+            strikeTimer = setTimeout(refresh,60000-((Date.now()-3000)%60000));
+    }
+    refresh();
+    const bounds = strikeView.getBoundingClientRect();
+    if (bounds.top<0 || bounds.top>innerHeight-200) strikeView.scrollIntoView({block:'start'});
+}
+strikeView.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{
+    openOption(selectedOption.panel,selectedOption.strike,b.dataset.kind,selectedOption.trade);
+});
+liveHits.addEventListener('click',e=>{
+    const button = e.target.closest('.breakout-strike');
+    if (!button) return;
+    const [day,name,side,strike,time] = button.dataset.trade.split('/');
+    openOption(document.getElementById(name),strike,side,{day,time,side});
+});
+document.addEventListener('click',e=>{
+    const cell = e.target.closest('.chain [data-strike],.chain [data-side]');
+    if (!cell) return;
+    openOption(cell.closest('main'),cell.parentElement.querySelector('[data-strike]').dataset.strike,cell.dataset.side || 'CE');
+});
+document.addEventListener('keydown',e=>{
+    if (['Enter',' '].includes(e.key) && e.target.matches('.chain [data-strike],.chain [data-side]')) {
+        e.preventDefault();
+        e.target.click();
+    }
+});
+prepareChain(document);
 const breakdownTime = document.getElementById('breakdown-time');
 let liveMarkup = liveHits.innerHTML;
 const reportStatus = document.getElementById('report-status');
 let reportRequest = 0;
 let loadingReport = false;
 let lastLive = breakdownTime.textContent;
-function checkedTime() {
-    return 'Breakdown checked at ' + new Date().toLocaleTimeString('en-GB', {timeZone:'Asia/Kolkata'}) + ' IST';
-}
 function displayBreakdown(markup) {
     if (liveHits.lastMarkup === markup) return;
     liveHits.lastMarkup = markup;
     breakdownTime.hidden = !markup;
     if (!markup || !liveHits.firstElementChild) {
+        if (liveHits.contains(strikeView)) closeStrike();
         liveHits.innerHTML = markup || '';
+        watchBreakoutHeading();
         return;
     }
     const template = document.createElement('template');
@@ -729,12 +1020,26 @@ function displayBreakdown(markup) {
         const current = liveHits.querySelector(selector);
         const next = template.content.querySelector(selector);
         if (!next || current.isEqualNode(next)) continue;
-        const scroll = current.querySelector('.signal-grid')?.scrollLeft || 0;
+        const oldGrid = current.querySelector('.signal-grid');
+        const left = oldGrid?.scrollLeft || 0, top = oldGrid?.scrollTop || 0;
+        const previousCount = oldGrid?.querySelectorAll('tbody tr').length || 0;
         current.replaceChildren(...next.childNodes);
         const grid = current.querySelector('.signal-grid');
-        if (grid) grid.scrollLeft = scroll;
+        if (selector === '.signal-list') watchBreakoutHeading();
+        if (grid) {
+            grid.scrollLeft = left;
+            const rows = grid.querySelectorAll('tbody tr');
+            const added = Math.max(0,rows.length-previousCount);
+            grid.scrollTop = top && added ? top + [...rows].slice(0,added).reduce((sum,row)=>sum+row.offsetHeight,0) : top;
+        }
     }
+    if (selectedOption) liveHits.querySelector(".signal-list")?.after(strikeView);
 }
+document.getElementById('simulate-breakout')?.addEventListener('click',event=>{
+    displayBreakdown(document.getElementById('next-breakout').innerHTML);
+    event.currentTarget.disabled = true;
+    event.currentTarget.textContent = 'Breakout #10 added';
+});
 function showLive() {
     reportRequest++;
     loadingReport = false;
@@ -767,7 +1072,6 @@ async function refreshReport(changed = false) {
         reportStatus.hidden = !result.html;
         reportStatus.textContent = result.html ? result.title : "";
         displayBreakdown(result.html);
-        breakdownTime.textContent = checkedTime();
     } catch {
         if (request !== reportRequest) return;
         reportStatus.hidden = false;
@@ -777,6 +1081,32 @@ async function refreshReport(changed = false) {
     }
 }
 const soundButton = document.getElementById('sound-test');
+const previewControls = document.querySelector('.sound-preview');
+if (previewControls) {
+    const status = previewControls.querySelector('[role=status]');
+    let current;
+    function stopPreview(message) {
+        current?.audio.pause();
+        current?.button.setAttribute('aria-pressed','false');
+        current = null;
+        status.textContent = message;
+    }
+    for (const button of previewControls.querySelectorAll('[data-tone]')) {
+        button.setAttribute('aria-pressed','false');
+        button.onclick = () => {
+            const same = current?.button === button;
+            stopPreview('Click to listen');
+            if (same) return;
+            const audio = new Audio('/demo/'+button.dataset.tone+'.wav');
+            current = {audio,button};
+            button.setAttribute('aria-pressed','true');
+            status.textContent = 'Playing '+button.textContent.toLowerCase();
+            audio.onended = ()=>{if (current?.audio===audio) stopPreview('Click to replay')};
+            audio.onerror = ()=>{if (current?.audio===audio) stopPreview('Playback unavailable')};
+            audio.play().catch(audio.onerror);
+        };
+    }
+}
 soundButton.onclick = async () => {
     try {
         const response = await fetch('/api/sound/test', {method:'POST'});

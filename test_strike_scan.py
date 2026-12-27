@@ -106,7 +106,10 @@ class ChainTests(unittest.TestCase):
             closed = days["NIFTY"].trades[0]
             self.assertEqual(closed["strike"],150)
             self.assertEqual(closed["reason"],"target")
-            self.assertIn("NIFTY CE</td><td>150</td>", signal_grid(days))
+            grid = signal_grid(days)
+            self.assertIn('NIFTY CE</td><td><button', grid)
+            self.assertIn('data-trade="2026-01-05/NIFTY/CE/150/0932"', grid)
+            self.assertIn('>150</button></td>', grid)
             contracts = {key:(stamp.date(),100,65) for key in days}
             saved = breakdown_rows("paper",stamp,days,contracts)[0]
             self.assertEqual(saved[5],150)
