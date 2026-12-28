@@ -1,4 +1,6 @@
 import unittest
+from datetime import datetime
+from types import SimpleNamespace
 import test_rolling
 from nifty import MINUTE, PAPER_SESSIONS, candidate_rank, entry_budget
 from upstox_dashboard import session_targets
@@ -28,6 +30,16 @@ class SessionTargetTests(unittest.TestCase):
         markup = session_targets({}, self.case.start+75*MINUTE)
         self.assertIn("4 carried in", markup)
         self.assertEqual(markup.count("<li"), 5)
+
+    def test_combined_signal_counts(self):
+        start = datetime(2026, 12, 28, 9, 15)
+        def session(*minutes):
+            return SimpleNamespace(trades=[{"entry_bar": start + m*MINUTE} for m in minutes])
+        days = {"NIFTY": session(0, 50), "SENSEX": session(25, 74, 75)}
+        rows = session_targets(days, start+76*MINUTE).split("</li>")
+        self.assertIn("Trade signals: <strong>4</strong>", rows[0])
+        self.assertIn("Trade signals: <strong>1</strong>", rows[1])
+        self.assertIn("Target 4", rows[0])
 
     def test_boundaries(self):
         minutes = [-1,0,74,75,149,150,224,225,299,300,364,365]

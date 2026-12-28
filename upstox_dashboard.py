@@ -922,9 +922,10 @@ def session_targets(sessions, now):
         taken = sum(left <= m < right for m in entries)
         carry = max(0, entry_budget(left) - target - sum(m < left for m in entries))
         style = "next" if now < begin else "watch" if now < end else "filled" if taken else "skip"
-        detail = "Scheduled" if now < begin else f"Entries {taken} | {carry} carried in"
+        detail = "Scheduled" if now < begin else f"{carry} carried in"
         cells.append(f'<li class="{style}"><time>{begin:%H:%M}&ndash;{end:%H:%M}</time>'
-                     f'<b>Target {target}</b><span>{detail}</span></li>')
+                     f'<b>Target {target}</b><div>Trade signals: <strong>{taken}</strong></div>'
+                     f'<span>{detail}</span></li>')
     return "".join(cells)
 
 
@@ -1365,8 +1366,8 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                              signal=signal, chart=chart_html)
     return dict(feed=feed, indices=indices, total=total, journal=storage, day=now.date().isoformat(),
                 time=now.strftime("%d %b %Y \u00b7 %H:%M:%S IST"),
-                windows=((session_targets(sessions, now) if filtered and feed == "paper" and sessions else "")
-                         + render_windows(sessions, now, bool(errors), idle, paced=paced)),
+                targets=session_targets(sessions, now),
+                windows=render_windows(sessions, now, bool(errors), idle, paced=paced),
                 alerts=alerts, alert_version=alert_version,
                 signal_time=cutoff.strftime("%d %b %Y \u00b7 %H:%M:%S IST") if sessions else "Unavailable",
                 signals_ready=bool(sessions) and cutoff == now,
@@ -1482,7 +1483,7 @@ def render_page(data, fees, slip):
     return ((before + "".join(panels) + after)
             .replace("@STRATEGIES", " \u00b7 ".join(escape(PROFILES[key]["label"]) for key in STRATEGIES))
             .replace("@BUTTONS", "".join(buttons)).replace("@TOTAL", data["total"])
-            .replace("@BREAKDOWN_HIDDEN", "" if data["hits"] else "hidden").replace("@WINDOWS", data["windows"]).replace("@HITS", data["hits"])
+            .replace("@BREAKDOWN_HIDDEN", "" if data["hits"] else "hidden").replace("@TARGETS", data.get("targets", "")).replace("@WINDOWS", data["windows"]).replace("@HITS", data["hits"])
             .replace("@POWER_STATUS", data.get("power", ""))
             .replace("@JOURNAL", data["journal"]).replace("@TIME", data["time"])
             .replace("@CHECKED", data["time"][-12:])
@@ -1688,7 +1689,7 @@ class SnapshotCache:
 
 def loading_snapshot(now):
     return dict(feed="paper", day=now.date().isoformat(), time=now.strftime("%H:%M:%S IST"),
-                total="Loading market data...", journal="", windows=render_windows({}, now),
+                total="Loading market data...", journal="", targets=session_targets({}, now), windows=render_windows({}, now),
                 alerts=[], available=False, hits="", loading=True,
                 indices={name: dict(price="...", expiry="...", signal="<h2>Loading quotes...</h2>",
                                     chain="", chart="") for name in INDICES})

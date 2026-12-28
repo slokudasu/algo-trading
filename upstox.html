@@ -186,7 +186,8 @@ body{overflow-wrap:anywhere}
 .report-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .report-controls input{border:1px solid #cdd6e5;border-radius:5px;padding:4px 6px;font:12px "Segoe UI",sans-serif;color:#20365c;background:white}
 #report-status{flex:1 1 220px;min-width:0;font-size:12px;line-height:1.35;font-weight:600;color:#38516e}
-body:not([data-live]) .report-controls{display:none}
+body:not([data-live]) .report-controls > :not(.report-actions),
+body:not([data-live]) .report-actions > :not(#show-timings,#show-counts){display:none}
 .alert-strip{width:min(1260px,96%);margin:0 auto 8px;padding:9px 12px;background:#e9eff9;border-radius:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .alert-strip[data-kind=watch]{background:#fff0c4;color:#794300}
 .alert-strip[data-kind=exit]{background:#7b2515;color:white;font-weight:750}
@@ -198,7 +199,7 @@ body:not([data-live]) .report-controls{display:none}
 #alert-message{flex:1 1 250px}
 .report-actions{display:flex;gap:5px;align-items:center}
 .report-actions button{height:30px;padding:0 9px;gap:5px;border-radius:7px;justify-content:center;font-size:12px}
-.report-actions #sound-test{width:32px;padding:0}
+.report-actions :is(#sound-test,#show-timings,#show-counts){width:32px;padding:0}
 .report-actions svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .report-actions button:focus-visible{outline:2px solid white;outline-offset:2px}
 body:not([data-live]) .alert-strip:not(:has([data-example]:not([hidden]))){display:none}
@@ -217,9 +218,9 @@ nav{padding-block:5px}
 .brand svg{width:33px;height:33px}
 .info small{color:#d6faff;background:#104c69;border-color:#35708c;letter-spacing:.25px}
 .info small:first-child{color:#ffe8ac;background:#593e22;border-color:#986324}
-#live-report,#sound-test{cursor:pointer;background:#244fce;border-color:transparent;color:white;font-weight:600}
+#live-report,:is(#sound-test,#show-timings,#show-counts){cursor:pointer;background:#244fce;border-color:transparent;color:white;font-weight:600}
 #live-report{background:#5ce6d3;color:#062740}
-#live-report:hover,#sound-test:hover{filter:brightness(1.12)}
+#live-report:hover,:is(#sound-test,#show-timings,#show-counts):hover{filter:brightness(1.12)}
 .switch button[aria-pressed=true]{background:linear-gradient(110deg,#1342bd,#3965f5);box-shadow:0 4px 10px #305ed52b}
 .total{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;color:#395372;font-size:13px}
 .total span:first-child{color:#5232b0;background:#e4dfff;border-radius:6px;padding:4px 9px}
@@ -278,7 +279,7 @@ header:after{content:"";display:block;height:3px;background:linear-gradient(90de
 .alert-strip[data-kind=entry]{background:linear-gradient(100deg,#05633b,#078257)}
 .alert-strip[data-kind=watch]{background:linear-gradient(105deg,#ffdc89,#fff4ce)}
 #alert-message:before{box-shadow:0 0 0 4px #4167be1a}
-#sound-test{background:linear-gradient(115deg,#1a48bf,#5435c9)}
+:is(#sound-test,#show-timings,#show-counts){background:linear-gradient(115deg,#1a48bf,#5435c9)}
 .windows li{background:linear-gradient(115deg,white 60%,#f4f7ff)}
 .windows .skip b:before{background:#ed7618}
 article,.chain{background:linear-gradient(175deg,#f6faff,white 100px);box-shadow:0 6px 22px #17348b10,0 1px 3px #17348b0b}
@@ -296,12 +297,12 @@ article h1:before,.chain summary:before{content:"";width:4px;height:1em;border-r
  .windows{animation-delay:60ms}
  main:not([hidden]) .chart-content{animation:chart-in .52s ease-out}
  .alert-strip:is([data-kind=watch],[data-kind=entry]) #alert-message:before{animation:signal-ring 1.2s ease-out 3}
- .switch button,#sound-test,#live-report,.windows li{transition:transform .18s ease,box-shadow .18s ease}
+ .switch button,:is(#sound-test,#show-timings,#show-counts),#live-report,.windows li{transition:transform .18s ease,box-shadow .18s ease}
  .chain-scroll tbody tr:not(.atm)>*{transition:background-color .15s}
  @media(hover:hover){
-  .switch button:hover,#sound-test:hover,#live-report:hover,.windows li:hover{transform:translateY(-2px);box-shadow:0 5px 14px #2048b229}
+  .switch button:hover,:is(#sound-test,#show-timings,#show-counts):hover,#live-report:hover,.windows li:hover{transform:translateY(-2px);box-shadow:0 5px 14px #2048b229}
  }
- .switch button:active,#sound-test:active,#live-report:active{transform:scale(.97)}
+ .switch button:active,:is(#sound-test,#show-timings,#show-counts):active,#live-report:active{transform:scale(.97)}
 }
 .options{margin:0}
 .options summary{list-style:none;color:var(--ink)}
@@ -338,7 +339,7 @@ nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
 .desk .chart svg{max-height:none}
 .desk main{display:contents}
 .desk .bar,.desk .overview,.desk article{grid-column:1;min-width:0}
-.desk .bar,.overview .alert-strip,.overview .windows,.overview .hits,.overview #breakdown-time{width:100%}
+.desk .bar,.overview .alert-strip,.overview .hits,.overview #breakdown-time{width:100%}
 .desk aside{grid-column:2;grid-row:1/4;margin-top:10px;position:sticky;top:10px}
 .desk .chain-scroll{max-height:calc(100dvh - 150px)}
 @media(min-width:701px){
@@ -347,13 +348,11 @@ nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
 }
 @media(max-width:960px){
  .desk{column-gap:8px}
- .overview .windows{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:700px){
  .desk{grid-template-columns:minmax(0,1fr)}
  .desk aside{grid-column:1;grid-row:2;position:static;margin:0 0 8px}
  .desk .chain-scroll{max-height:65dvh}
- .overview .windows{grid-template-columns:repeat(5,minmax(0,1fr))}
 }
 .trade-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;margin:10px 0 4px;font-size:13px}
 @media(max-width:850px){#report-status{order:1;flex-basis:100%}}
@@ -365,10 +364,10 @@ nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
 .trade-heading .trade-icon:is(:hover,:focus-visible){outline:2px solid currentColor;outline-offset:1px}
 .trade-heading strong{margin-right:auto}
 #report-status:not([hidden]){flex-grow:10}
-#all-trades{width:min(1160px,96vw);max-width:96vw;max-height:90dvh;margin:auto;padding:16px;border:0;border-radius:14px;color:#182944;box-shadow:0 20px 70px #142e5440}
-#all-trades::backdrop{background:#0c203a88}
-body:has(#all-trades[open]){overflow:hidden}
-#all-trades[open]{display:flex;flex-direction:column;gap:12px}
+:is(#all-trades,#timings,#counts){width:min(1160px,96vw);max-width:96vw;max-height:90dvh;margin:auto;padding:16px;border:0;border-radius:14px;color:#182944;box-shadow:0 20px 70px #142e5440}
+:is(#all-trades,#timings,#counts)::backdrop{background:#0c203a88}
+body:has(:is(#all-trades,#timings,#counts)[open]){overflow:hidden}
+:is(#all-trades,#timings,#counts)[open]{display:flex;flex-direction:column;gap:12px}
 .report-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .report-head h2{margin:0 auto 0 0;font-size:17px}
 .report-head input{padding:5px;border:1px solid #ced8e7;border-radius:6px;font:inherit}
@@ -385,9 +384,9 @@ body:has(#all-trades[open]){overflow:hidden}
 #all-trades .signal-grid tr>*:nth-child(n){padding:8px;font-size:13px}
 #report-count{font-size:13px;color:#50627a}
 #live-hits .hit-summary,#live-hits .exit-notes{display:none}
-@media(max-height:550px){#all-trades .hits{min-height:105px}#all-trades{overflow-y:auto}}
+@media(max-height:550px){#all-trades .hits{min-height:105px}:is(#all-trades,#timings,#counts){overflow-y:auto}}
 @media(max-width:600px){
- #all-trades{padding:10px}
+ :is(#all-trades,#timings,#counts){padding:10px}
  .report-head label{order:1;width:100%}
  .report-sums{gap:4px}
  .report-sums div{padding:6px}
@@ -432,6 +431,8 @@ body:has(.scroll-test) .report-controls{display:none}
 @media(max-width:960px){
  .options .metrics>div{padding:5px}
 }
+:is(#NIFTY,#SENSEX) .signal-content:has(.metrics)>:is(.mini,.metrics,.caption){display:none}
+:is(#NIFTY,#SENSEX) .signal-content:has(.badge.confirmed){background:none;border:0;padding:0}
 .signal-grid .trade-target{--fill:#d1fae5;--text:#065f46;--accent:#059669}
 .signal-grid .trade-stop{--fill:#fee2e2;--text:#991b1b;--accent:#dc2626}
 .signal-grid .trade-partial{--fill:#fef3b5;--text:#744200;--accent:#eab308}
@@ -514,6 +515,7 @@ body:has(.scroll-test) .report-controls{display:none}
 .signal-grid .breakout-strike:hover,.signal-grid .breakout-strike:focus-visible{background:white;color:#1747ad}
 .chain [data-side],.chain [data-strike]{cursor:pointer}
 .chain .selected-contract,.chain [role=button]:focus-visible{outline:2px solid #58cbff;outline-offset:-2px}
+:is(#NIFTY,#SENSEX) .chart-content .strike-title{display:none}
 .terminal-plot .strike-title{gap:5px;flex-wrap:wrap}
 .terminal-plot .strike-title strong{margin-right:auto}
 .terminal-plot .strike-title button{padding:4px 9px;cursor:pointer}
@@ -546,9 +548,27 @@ body:has(.scroll-test) .report-controls{display:none}
 .info .status-icon .status-label{display:none;position:fixed;z-index:1000;margin:0;padding:7px 10px;border:1px solid #425678;border-radius:7px;background:#101f3c;color:white;box-shadow:0 4px 14px #07173833;font:500 12px/1.4 "Segoe UI",sans-serif;white-space:normal;max-width:min(360px,calc(100vw - 20px));width:max-content;letter-spacing:normal;pointer-events:none}
 .status-icon[data-show] .status-label:not(:empty){display:block}
 @media(max-width:800px){nav .info{gap:5px}.status-icons{gap:4px}}
+
+.schedule-dialog .windows{width:100%;margin:0;gap:7px}
+.schedule-dialog h3{margin:0;font-size:14px}
+.schedule-dialog .timing-body{display:grid;gap:10px;overflow:auto;padding:2px}
+#session-counts strong{color:var(--ink);font-size:15px}
+.schedule-dialog .windows li{padding:7px}
+@media(max-width:960px){.schedule-dialog .windows{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head>
 <body data-live>
-<header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#335fdb"/><path d="M8 12v14M16 5v17M24 9v16" stroke="#fff" stroke-width="1.5"/><path d="M8 15v7M16 8v10M24 12v8" stroke="#fff" stroke-width="4"/></svg>Signal desk</div>
+<header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true">
+<defs><linearGradient id="desk-tile" x2="1" y2="1">
+<stop stop-color="#1264ca"/><stop offset=".55" stop-color="#3431a0"/><stop offset="1" stop-color="#771ab8"/>
+</linearGradient></defs>
+<rect x=".5" y=".5" width="31" height="31" rx="8" fill="url(#desk-tile)" stroke="#91baff"/>
+<g stroke-width="1.6" stroke-linecap="round">
+<path d="M8 12v14" stroke="#35f276"/><path d="M16 8v15" stroke="#ff4747"/><path d="M24 4v15" stroke="#35f276"/>
+</g>
+<rect x="5.5" y="15" width="5" height="8" rx="1.2" fill="#35f276"/>
+<rect x="13.5" y="11" width="5" height="9" rx="1.2" fill="#ff4747"/>
+<rect x="21.5" y="7" width="5" height="9" rx="1.2" fill="#35f276"/>
+</svg>Signal desk</div>
 <div class="info"><div class="status-icons">
 <span class="status-icon" tabindex="0" role="img" aria-labelledby="mode-label">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
@@ -571,7 +591,27 @@ body:has(.scroll-test) .report-controls{display:none}
 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>Live</button>
 <button type="button" id="sound-test" aria-label="Test sound" title="Test sound (@SOUND)">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4.5 4.5 0 0 1 0 6M19 5.5a9 9 0 0 1 0 13"/></svg></button>
+<button type="button" id="show-timings" title="Timings" aria-label="Timings" aria-haspopup="dialog" aria-controls="timings">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg></button>
+<button type="button" id="show-counts" title="Trade signal counts" aria-label="Trade signal counts" aria-haspopup="dialog" aria-controls="counts">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path stroke-width="3" d="M6 16v-5m6 5V4m6 12V8"/></svg></button>
 </div></div></div></nav></header>
+<dialog class="schedule-dialog" id="counts" aria-labelledby="counts-heading">
+<div class="report-head"><h2 id="counts-heading">Trade signal counts (IST)</h2>
+<button type="button" aria-label="Close trade signal counts" autofocus>&times;</button></div>
+<div class="timing-body">
+<h3>Trade signals by session · NIFTY + SENSEX</h3>
+<ol class="windows" id="session-counts" aria-label="Session targets and actual entries">@TARGETS</ol>
+</div>
+</dialog>
+<dialog class="schedule-dialog" id="timings" aria-labelledby="timings-heading">
+<div class="report-head"><h2 id="timings-heading">Breakout timings (IST)</h2>
+<button type="button" aria-label="Close timings" autofocus>&times;</button></div>
+<div class="timing-body">
+<h3>Breakout monitoring windows</h3>
+<ol class="windows" id="monitor-windows" aria-label="Breakout monitoring windows in IST">@WINDOWS</ol>
+</div>
+</dialog>
 <div class="desk">
 <div class="bar"><div class="switch" aria-label="Select market">@BUTTONS
 <div class="strategy-scroll" tabindex="0" aria-label="Signal strategies"><div class="strategy-track"><span>@STRATEGIES</span><span aria-hidden="true">@STRATEGIES</span><span aria-hidden="true">@STRATEGIES</span></div></div>
@@ -603,14 +643,15 @@ body:has(.scroll-test) .report-controls{display:none}
 <time id="breakdown-time" @BREAKDOWN_HIDDEN></time>
 <div id="live-hits">@HITS</div>
 <div class="no-entries">No entries to display</div>
-<ol class="windows" aria-label="Paper trade targets and breakout monitoring windows in IST">@WINDOWS</ol>
 </div>
 
 <!-- panel -->
 <main id="@NAME" @HIDDEN>
 <article><details class="options" open><summary class="row"><h1>@NAME options</h1><span>Expiry @EXPIRY</span></summary>
-<div class="signal-content">@SIGNAL</div>
+<div class="option-body">
 <div class="chart-content">@CHART</div>
+<div class="signal-content">@SIGNAL</div>
+</div>
 </details></article>
 <aside><details class="chain" open><summary>@NAME option chain<span class="nearest">Open interest · <b>Call</b> / <b>Put</b></span></summary>
 <div class="caption"><span style="color:#08b58a">●</span> Quote within 5s · Unmarked prices are snapshots</div>
@@ -666,7 +707,7 @@ function showTotals(text) {
     }));
 }
 showTotals(totals.textContent);
-const buttons = [...document.querySelectorAll('button[aria-controls]')];
+const buttons = [...document.querySelectorAll('.switch button[aria-controls]')];
 const narrow = matchMedia('(max-width:700px)');
 function sizeChains() {
     for (const chain of document.querySelectorAll('.chain')) {
@@ -1069,6 +1110,17 @@ const reportStatus = document.getElementById('report-status');
 let reportRequest = 0;
 let loadingReport = false;
 let lastLive = breakdownTime.textContent;
+for (const id of ['timings', 'counts']) {
+    const dialog = document.getElementById(id);
+    document.getElementById('show-' + id).onclick = () => dialog.showModal();
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.onclick = event => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+    };
+}
 const allTrades = document.getElementById('all-trades');
 const allDate = document.getElementById('all-trades-date');
 const allTable = allTrades.querySelector('.hits');
@@ -1341,7 +1393,8 @@ function applySnapshot(data) {
     setText(document.getElementById('journal'), data.journal);
     setText(document.getElementById('power-status'), data.power || '');
     showTotals(data.total);
-    updateFragment(document.querySelector('.windows'), data.windows);
+    updateFragment(document.getElementById('session-counts'), data.targets);
+    updateFragment(document.getElementById('monitor-windows'), data.windows);
     if (data.available || !liveMarkup) {
         liveMarkup = data.hits;
         lastLive = '';
