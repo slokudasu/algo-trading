@@ -9,3 +9,6 @@ upstox.quotes.token.local
 logs/
 dash_out.log
 dash_err.log
+whatsapp.local.json
+whatsapp.token.local
+whatsapp.sent.local

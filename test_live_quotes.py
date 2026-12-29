@@ -98,10 +98,28 @@ class QuoteTests(unittest.TestCase):
             self.assertEqual(choose(None,None,future,now)[0], "Upstox REST")
             self.assertEqual(choose(None,None,future,self.ms)[0], "unverified")
             self.assertEqual(await_quote_clock(self.ms,self.ms//60000,
-                             [dict(self.q,ms=self.ms+600)]),self.ms)
+                             [dict(self.q,ms=self.ms+2001)]),self.ms)
             boundary = (self.ms//60000+1)*60000
             self.assertEqual(await_quote_clock(boundary-50,self.ms//60000,
                              [dict(self.q,ms=boundary)]),boundary-50)
+
+    def test_broker_lead_waits_for_frozen_depth_outside_lock(self):
+        from market_flow import LiveFlow
+        feed = LiveFlow(None)
+        book = feed.books["k"] = Book()
+        book.push(self.ms+760, tick(self.ms+760, 100, 10))
+        def advance(delay):
+            self.assertFalse(feed.lock.locked())
+            book.push(self.ms+1500, tick(self.ms+1500, 101, 20))
+        with patch("market_flow.time.sleep", side_effect=advance), patch("market_flow.time.time",
+                side_effect=[self.ms/1000, self.ms/1000, (self.ms+762)/1000]):
+            now, stream = feed.snapshot(["k"])
+        self.assertEqual(stream["k"]["quote"]["ltp"],100)
+        self.assertEqual(choose(stream["k"]["quote"],None,None,now)[0],"Upstox WS")
+        for final in (self.ms+100, self.ms+60000):
+            with patch("market_flow.time.sleep"), patch("market_flow.time.time",
+                    side_effect=[self.ms/1000, self.ms/1000, final/1000]):
+                self.assertFalse(feed.snapshot(["k"])[1].get("k"))
 
     def test_scan_uses_stream_and_skips_rollover(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -34,6 +34,24 @@ class UpstoxTest(unittest.TestCase):
                     [dict(sensex, underlying_spot_price=82012, call_options=None, put_options=None)]]
         self.bse_spot = {t: tuple(p+57000 for p in bar) for t,bar in self.spot.items()}
 
+    def test_main_chart_uses_newest_regular_session_before_open(self):
+        from upstox_dashboard import snapshot_data
+        market = Mock()
+        market.contracts.return_value = (self.start.date(), self.contracts)
+        market.chain.return_value = self.chain
+        older = self.start - 4*1440*MINUTE
+        market.last_session.return_value = ({older: (1, 2, 1, 2)}, older.date())
+        friday = self.start - 3*1440*MINUTE
+        now = self.start - MINUTE
+        with tempfile.TemporaryDirectory() as root, patch("upstox_dashboard.paper_history.ROOT", Path(root)):
+            folder = Path(root) / friday.date().isoformat()
+            folder.mkdir()
+            (folder / "spot.json").write_text(json.dumps({"data": records({friday: (3, 4, 3, 4)})}))
+            data = snapshot_data(market, now, 40, .05, auction_bars={"NIFTY": {now: (5, 6, 5, 6)}})
+        self.assertIn('data-session="2026-01-02"', data["indices"]["NIFTY"]["chart"])
+        self.assertIn('data-session="2026-01-01"', data["indices"]["SENSEX"]["chart"])
+        self.assertIn("Last session", data["indices"]["NIFTY"]["chart"])
+
     def test_preopen_monitoring_only(self):
         from upstox_dashboard import snapshot_data
         market = Mock()
@@ -89,7 +107,7 @@ class UpstoxTest(unittest.TestCase):
         self.assertNotIn('<body data-live>', page)
         self.assertNotIn('http-equiv="refresh"', page)
         self.assertEqual(page.count('<button type="button" aria-controls='), 2)
-        nifty, sensex = page.split('<main id="SENSEX" hidden>')
+        nifty, sensex = page.split('<main id="SENSEX" hidden ')
         self.assertIn('Simulated BUY CE', nifty)
         self.assertIn('Simulated BUY PE', sensex)
         self.assertIn('Initial SL<b>₹20.05</b>', nifty)
@@ -97,7 +115,8 @@ class UpstoxTest(unittest.TestCase):
         self.assertIn('Initial SL<b>₹60.05</b>', sensex)
         self.assertIn('Trailing SL<b>—</b><span>Not raised', sensex)
         self.assertIn('Combined · 2/10', page)
-        self.assertEqual(page.count('<li class="filled">'), 2)
+        windows = page.split('id="monitor-windows"', 1)[1].split('</ol>', 1)[0]
+        self.assertEqual(windows.count('<li class="filled">'), 2)
         self.assertEqual(page.count('<b>SKIP</b>'), 8)
         self.assertEqual(page.count('<strong>1 signal</strong>'), 2)
         self.assertEqual(page.count('<strong>0 signals</strong>'), 8)
@@ -341,6 +360,36 @@ class UpstoxTest(unittest.TestCase):
         # 302 and 429 stop at the API; 401 and 403 also try the public contract file.
         self.assertEqual(https.return_value.request.call_count, 6)
         response.read.assert_not_called()
+
+    @patch("upstox_dashboard.HTTPSConnection")
+    @patch("upstox_dashboard.time.monotonic")
+    def test_shared_rate_limit_and_recovery(self, clock, https):
+        clock.return_value = 1000
+        response = https.return_value.getresponse.return_value
+        response.status = 429
+        response.getheader.return_value = "25"
+        other = Market("dummy", self.market.budget)
+        with self.assertRaisesRegex(DataError, "429"):
+            self.market._get("/candles")
+        clock.return_value = 1024
+        with self.assertRaisesRegex(DataError, "Retry in 1s"):
+            other._get("/chart")
+        self.assertEqual(https.call_count, 1)
+        clock.return_value = 1025
+        response.status = 200
+        response.read.return_value = b'{"status":"success","data":[1]}'
+        self.assertEqual(other._get("/chart"), [1])
+
+    def test_rolling_request_budget(self):
+        budget = self.market.budget
+        with patch("upstox_dashboard.time.monotonic") as clock:
+            for i in range(1900):
+                clock.return_value = i / 2
+                budget.acquire()
+            with self.assertRaisesRegex(DataError, "rate limit"):
+                budget.acquire()
+            clock.return_value = 1800
+            budget.acquire()
 
     def _instrument_file(self, folder, index=INDEX, expiry="2026-01-06", strikes=(25000,)):
         rows = [dict(underlying_key=index, expiry=expiry, strike_price=strike,

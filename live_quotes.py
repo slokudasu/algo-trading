@@ -14,6 +14,21 @@ from urllib.request import urlopen
 from websockets.sync.client import connect
 
 
+MAX_CLOCK_LEAD_MS = 2000
+
+
+def await_quote_clock(ms, bucket, quotes):
+    """Wait for small broker clock leads, never accept a future or later-minute quote."""
+    ahead = [stamp for q in quotes if q for stamp in (q.get("ms", 0), q.get("traded", 0))
+             if ms < stamp <= ms+MAX_CLOCK_LEAD_MS and stamp//60000 == bucket]
+    if not ahead:
+        return ms
+    delay = max(ahead) - int(time.time()*1000)
+    if 0 < delay <= MAX_CLOCK_LEAD_MS:
+        time.sleep((delay+1)/1000)
+    return int(time.time()*1000)
+
+
 def quote(ms, bid, ask, bq, aq, price, traded, oi):
     return dict(ms=ms, bid_price=bid, ask_price=ask, bid_qty=bq, ask_qty=aq,
                 ltp=price, traded=traded, oi=oi)

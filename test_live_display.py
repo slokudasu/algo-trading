@@ -9,6 +9,16 @@ from upstox_flow_pb2 import FeedResponse
 
 
 class DisplayTests(unittest.TestCase):
+    def test_index_trend_requires_closed_consecutive_bars(self):
+        from upstox_dashboard import index_trend
+        end = self.now.replace(second=0)
+        for step, expected in ((10, "Uptrend"), (-10, "Downtrend"), (0, "Sideways")):
+            bars = {end-timedelta(minutes=i): (1000-step*i,)*4 for i in range(1,12)}
+            bars[end] = (5000,)*4
+            self.assertEqual(index_trend(bars, self.now), expected)
+            del bars[end-timedelta(minutes=4)]
+            self.assertEqual(index_trend(bars, self.now), "")
+
     def setUp(self):
         self.now = datetime(2026, 12, 23, 10, 15, 10, tzinfo=IST)
         self.ms = int(self.now.timestamp()*1000)
@@ -98,17 +108,32 @@ class DisplayTests(unittest.TestCase):
         item = self.data["indices"]["NIFTY"]
         self.assertEqual(item["price"], "25,001.00")
         self.assertIn("26.75", item["chain"])
+        self.assertEqual(item["live"]["minute"], "10:15")
+        self.assertEqual(item["live"]["option_bars"]["25000:CE"][3], 26.75)
         self.assertIn("Streaming quote", item["chain"])
         self.assertIn("Confirmed", item["signal"])
         self.assertIn("CE premium", item["signal"])
         self.assertIn("forming", item["chart"])
         self.assertEqual(self.seeds, original)
 
+    def test_display_tolerates_clock_skew_but_not_next_minute(self):
+        for lead, expected in ((760, True), (2001, False), (50000, False)):
+            self.frame.currentTs = self.ms + lead
+            self.flow.ingest(self.frame)
+            data = deepcopy(self.data)
+            now = self.now.replace(second=59) if lead == 50000 else self.now
+            live_display(data, self.seeds, self.flow, now)
+            item = data["indices"]["NIFTY"]
+            self.assertEqual("forming" in item["chart"], expected)
+            self.assertEqual(bool(item["live"]["option_bars"]), expected)
+            self.assertEqual(bool(item["live"]["fresh_options"]), expected)
+
     def test_expired_ticks(self):
         live_display(self.data, self.seeds, self.flow, self.now+timedelta(seconds=6))
         item = self.data["indices"]["NIFTY"]
         self.assertEqual(item["chart"], "old")
         self.assertEqual(item["live"]["fresh_options"], 0)
+        self.assertEqual(item["live"]["option_bars"], {})
         self.assertNotIn("Streaming quote", item["chain"])
 
     def test_rollover_and_out_of_order(self):

@@ -1,0 +1,31 @@
+day,mode,entries,wins,net_inr,max_intraday_drawdown_inr,opening_strike_fills
+2026-12-29,baseline,0,0,0,0,
+2026-12-29,schedule,0,0,0,0,
+2026-12-29,recheck,0,0,0,0,
+2026-12-29,both,0,0,0,0,
+2026-12-28,baseline,5,5,4262.25,0,10:15 NIFTY CE retest 3518.75 | 11:41 NIFTY PE continuation 21.75 | 11:59 NIFTY PE momentum 119.25 | 13:06 NIFTY CE continuation 600.25 | 14:55 NIFTY CE continuation 2.25
+2026-12-28,schedule,5,5,4262.25,0,10:15 NIFTY CE retest 3518.75 | 11:41 NIFTY PE continuation 21.75 | 11:59 NIFTY PE momentum 119.25 | 13:06 NIFTY CE continuation 600.25 | 14:55 NIFTY CE continuation 2.25
+2026-12-28,recheck,5,5,4262.25,0,10:15 NIFTY CE retest 3518.75 | 11:41 NIFTY PE continuation 21.75 | 11:59 NIFTY PE momentum 119.25 | 13:06 NIFTY CE continuation 600.25 | 14:55 NIFTY CE continuation 2.25
+2026-12-28,both,5,5,4262.25,0,10:15 NIFTY CE retest 3518.75 | 11:41 NIFTY PE continuation 21.75 | 11:59 NIFTY PE momentum 119.25 | 13:06 NIFTY CE continuation 600.25 | 14:55 NIFTY CE continuation 2.25
+2026-12-24,baseline,2,1,-362.75,365.0,11:24 NIFTY CE continuation -365.00 | 13:19 NIFTY CE continuation 2.25
+2026-12-24,schedule,2,1,-362.75,365.0,11:24 NIFTY CE continuation -365.00 | 13:19 NIFTY CE continuation 2.25
+2026-12-24,recheck,2,1,-362.75,365.0,11:24 NIFTY CE continuation -365.00 | 13:19 NIFTY CE continuation 2.25
+2026-12-24,both,2,1,-362.75,365.0,11:24 NIFTY CE continuation -365.00 | 13:19 NIFTY CE continuation 2.25
+2026-12-23,baseline,2,0,-791.75,791.75,10:39 NIFTY CE reversal -612.00 | 10:48 NIFTY CE momentum -179.75
+2026-12-23,schedule,2,0,-791.75,791.75,10:39 NIFTY CE reversal -612.00 | 10:48 NIFTY CE momentum -179.75
+2026-12-23,recheck,3,0,-1069.0,1069.0,10:39 NIFTY CE reversal -612.00 | 10:48 NIFTY CE momentum -179.75 | 14:57 NIFTY PE recheck -277.25
+2026-12-23,both,3,0,-1069.0,1069.0,10:39 NIFTY CE reversal -612.00 | 10:48 NIFTY CE momentum -179.75 | 14:57 NIFTY PE recheck -277.25
+2026-12-22,baseline,3,0,-399.75,399.75,10:47 NIFTY CE continuation -205.75 | 13:19 SENSEX CE reversal -52.00 | 13:29 SENSEX CE continuation -142.00
+2026-12-22,schedule,3,0,-399.75,399.75,10:47 NIFTY CE continuation -205.75 | 13:19 SENSEX CE reversal -52.00 | 13:29 SENSEX CE continuation -142.00
+2026-12-22,recheck,3,0,-399.75,399.75,10:47 NIFTY CE continuation -205.75 | 13:19 SENSEX CE reversal -52.00 | 13:29 SENSEX CE continuation -142.00
+2026-12-22,both,3,0,-399.75,399.75,10:47 NIFTY CE continuation -205.75 | 13:19 SENSEX CE reversal -52.00 | 13:29 SENSEX CE continuation -142.00
+2026-12-21,baseline,0,0,0,0,
+2026-12-21,schedule,0,0,0,0,
+2026-12-21,recheck,0,0,0,0,
+2026-12-21,both,0,0,0,0,
+2026-12-29,confirmed,0,0,0,0,
+2026-12-28,confirmed,5,5,4262.25,0,10:15 NIFTY CE retest 3518.75 | 11:41 NIFTY PE continuation 21.75 | 11:59 NIFTY PE momentum 119.25 | 13:06 NIFTY CE continuation 600.25 | 14:55 NIFTY CE continuation 2.25
+2026-12-24,confirmed,2,1,-362.75,365.0,11:24 NIFTY CE continuation -365.00 | 13:19 NIFTY CE continuation 2.25
+2026-12-23,confirmed,2,0,-791.75,791.75,10:39 NIFTY CE reversal -612.00 | 10:48 NIFTY CE momentum -179.75
+2026-12-22,confirmed,3,0,-399.75,399.75,10:47 NIFTY CE continuation -205.75 | 13:19 SENSEX CE reversal -52.00 | 13:29 SENSEX CE continuation -142.00
+2026-12-21,confirmed,0,0,0,0,

@@ -1,6 +1,6 @@
 """Sampled Upstox full-depth flow. Signed trade volume is an estimate."""
 from collections import deque
-from live_quotes import ExitTape, Kite, quote, reconnect_delay
+from live_quotes import ExitTape, Kite, quote, reconnect_delay, MAX_CLOCK_LEAD_MS
 from datetime import timedelta
 from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
@@ -121,6 +121,7 @@ class LiveFlow:
         self.books = {}
         self.indices = {}
         self.prices = {}
+        self.minute_opens = {}
         self.tape = ExitTape()
         self.keys = set()
         self.day = None
@@ -137,6 +138,7 @@ class LiveFlow:
                 self.books.clear()
                 self.indices.clear()
                 self.prices.clear()
+                self.minute_opens.clear()
                 self.tape.reset()
                 self.keys.clear()
             for key in keys:
@@ -161,6 +163,14 @@ class LiveFlow:
                     if (0 < data.ltpc.ltp < math.inf and math.isfinite(data.oi)
                             and ms >= self.prices.get(key, (0,))[0]):
                         self.prices[key] = ms, forming_bar(ms, data, self.prices.get(key)), data.oi
+                        # Only the broker's explicit I1 open can stand in for a delayed REST open.
+                        prior = self.minute_opens.get(key)
+                        if prior is None or prior[0]//60000 != ms//60000:
+                            for candle in data.marketOHLC.ohlc:
+                                if (candle.interval == "I1" and candle.ts == ms//60000*60000
+                                        and 0 < candle.low <= candle.open <= candle.high < math.inf):
+                                    self.minute_opens[key] = ms, candle.open
+                                    break
                         if frame.type == 1:
                             self.tape.push(key, ms, data.ltpc.ltt, data.ltpc.ltp)
                 elif full.HasField("indexFF"):
@@ -171,6 +181,13 @@ class LiveFlow:
                         continue
                     self.indices[key] = ms, forming_bar(ms, data, old)
             self.status = "Live"
+
+    def reported_open(self, key, stamp, as_of):
+        with self.lock:
+            opening = self.minute_opens.get(key)
+        if opening and opening[0]//60000 == int(stamp.timestamp())//60 and opening[0] <= as_of.timestamp()*1000:
+            return opening[1]
+        return None
 
     def display(self):
         with self.lock:
@@ -216,9 +233,32 @@ class LiveFlow:
                     for k in keys if k in self.books}
 
     def snapshot(self, keys):
+        # Freeze the book before waiting. A new tick may arrive during the wait.
+        # Never hold the feed lock while sleeping or move the decision clock forward.
         with self.lock:
             now = int(time.time()*1000)
-            return now, {key:self.books[key].snapshot(now) for key in keys if key in self.books}
+            bucket = now // 60000
+            result = {}
+            ready = now
+            for key in keys:
+                book = self.books.get(key)
+                if not book:
+                    continue
+                stamp = book.last[0] if book.last else now
+                if now < stamp <= now + MAX_CLOCK_LEAD_MS and stamp // 60000 == bucket:
+                    result[key] = book.snapshot(stamp)
+                    ready = max(ready, stamp)
+                else:
+                    result[key] = book.snapshot(now)
+        if ready > now:
+            delay = ready - int(time.time()*1000)
+            if 0 < delay <= MAX_CLOCK_LEAD_MS:
+                time.sleep((delay+1)/1000)
+            now = int(time.time()*1000)
+            if now // 60000 != bucket:
+                return now, {}
+            result = {k:v for k,v in result.items() if v.get("observed_ms", 0) <= now}
+        return now, result
 
 
 def sweep(spot, stamp, lookback=15):

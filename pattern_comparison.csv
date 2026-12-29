@@ -1,0 +1,103 @@
+session,filter,trades,wins,net_inr,delta_vs_baseline_inr
+2026-12-21,Baseline,0,0,0,0
+2026-12-21,All aligned,0,0,0,0
+2026-12-21,Bullish Engulfing,0,0,0,0
+2026-12-21,Bearish Engulfing,0,0,0,0
+2026-12-21,Hammer,0,0,0,0
+2026-12-21,Inverted Hammer,0,0,0,0
+2026-12-21,Shooting Star,0,0,0,0
+2026-12-21,Hanging Man,0,0,0,0
+2026-12-21,Morning Star,0,0,0,0
+2026-12-21,Evening Star,0,0,0,0
+2026-12-21,Doji,0,0,0,0
+2026-12-21,Three White Soldiers,0,0,0,0
+2026-12-21,Three Black Crows,0,0,0,0
+2026-12-21,Bullish Harami,0,0,0,0
+2026-12-21,Bearish Harami,0,0,0,0
+2026-12-21,Bullish Marubozu,0,0,0,0
+2026-12-21,Bearish Marubozu,0,0,0,0
+2026-12-22,Baseline,3,0,-399.75,0.0
+2026-12-22,All aligned,0,0,0,399.75
+2026-12-22,Bullish Engulfing,0,0,0,399.75
+2026-12-22,Bearish Engulfing,0,0,0,399.75
+2026-12-22,Hammer,0,0,0,399.75
+2026-12-22,Inverted Hammer,0,0,0,399.75
+2026-12-22,Shooting Star,0,0,0,399.75
+2026-12-22,Hanging Man,0,0,0,399.75
+2026-12-22,Morning Star,0,0,0,399.75
+2026-12-22,Evening Star,0,0,0,399.75
+2026-12-22,Doji,3,0,-399.75,0.0
+2026-12-22,Three White Soldiers,0,0,0,399.75
+2026-12-22,Three Black Crows,0,0,0,399.75
+2026-12-22,Bullish Harami,0,0,0,399.75
+2026-12-22,Bearish Harami,0,0,0,399.75
+2026-12-22,Bullish Marubozu,0,0,0,399.75
+2026-12-22,Bearish Marubozu,0,0,0,399.75
+2026-12-23,Baseline,2,0,-791.75,0.0
+2026-12-23,All aligned,1,0,-179.75,612.0
+2026-12-23,Bullish Engulfing,1,0,-179.75,612.0
+2026-12-23,Bearish Engulfing,0,0,0,791.75
+2026-12-23,Hammer,0,0,0,791.75
+2026-12-23,Inverted Hammer,0,0,0,791.75
+2026-12-23,Shooting Star,0,0,0,791.75
+2026-12-23,Hanging Man,0,0,0,791.75
+2026-12-23,Morning Star,0,0,0,791.75
+2026-12-23,Evening Star,0,0,0,791.75
+2026-12-23,Doji,2,0,-791.75,0.0
+2026-12-23,Three White Soldiers,0,0,0,791.75
+2026-12-23,Three Black Crows,0,0,0,791.75
+2026-12-23,Bullish Harami,0,0,0,791.75
+2026-12-23,Bearish Harami,0,0,0,791.75
+2026-12-23,Bullish Marubozu,1,0,-179.75,612.0
+2026-12-23,Bearish Marubozu,0,0,0,791.75
+2026-12-24,Baseline,2,1,-362.75,0.0
+2026-12-24,All aligned,0,0,0,362.75
+2026-12-24,Bullish Engulfing,0,0,0,362.75
+2026-12-24,Bearish Engulfing,0,0,0,362.75
+2026-12-24,Hammer,0,0,0,362.75
+2026-12-24,Inverted Hammer,0,0,0,362.75
+2026-12-24,Shooting Star,0,0,0,362.75
+2026-12-24,Hanging Man,0,0,0,362.75
+2026-12-24,Morning Star,0,0,0,362.75
+2026-12-24,Evening Star,0,0,0,362.75
+2026-12-24,Doji,2,1,-362.75,0.0
+2026-12-24,Three White Soldiers,0,0,0,362.75
+2026-12-24,Three Black Crows,0,0,0,362.75
+2026-12-24,Bullish Harami,0,0,0,362.75
+2026-12-24,Bearish Harami,0,0,0,362.75
+2026-12-24,Bullish Marubozu,0,0,0,362.75
+2026-12-24,Bearish Marubozu,0,0,0,362.75
+2026-12-28,Baseline,5,5,4262.25,0.0
+2026-12-28,All aligned,2,2,4.5,-4257.75
+2026-12-28,Bullish Engulfing,1,1,2.25,-4260.0
+2026-12-28,Bearish Engulfing,0,0,0,-4262.25
+2026-12-28,Hammer,0,0,0,-4262.25
+2026-12-28,Inverted Hammer,0,0,0,-4262.25
+2026-12-28,Shooting Star,0,0,0,-4262.25
+2026-12-28,Hanging Man,0,0,0,-4262.25
+2026-12-28,Morning Star,0,0,0,-4262.25
+2026-12-28,Evening Star,1,1,2.25,-4260.0
+2026-12-28,Doji,5,5,4262.25,0.0
+2026-12-28,Three White Soldiers,0,0,0,-4262.25
+2026-12-28,Three Black Crows,0,0,0,-4262.25
+2026-12-28,Bullish Harami,0,0,0,-4262.25
+2026-12-28,Bearish Harami,0,0,0,-4262.25
+2026-12-28,Bullish Marubozu,0,0,0,-4262.25
+2026-12-28,Bearish Marubozu,0,0,0,-4262.25
+Total,Baseline,12,6,2708.0,0.0
+Total,All aligned,3,2,-175.25,-2883.25
+Total,Bullish Engulfing,2,1,-177.5,-2885.5
+Total,Bearish Engulfing,0,0,0,-2708.0
+Total,Hammer,0,0,0,-2708.0
+Total,Inverted Hammer,0,0,0,-2708.0
+Total,Shooting Star,0,0,0,-2708.0
+Total,Hanging Man,0,0,0,-2708.0
+Total,Morning Star,0,0,0,-2708.0
+Total,Evening Star,1,1,2.25,-2705.75
+Total,Doji,12,6,2708.0,0.0
+Total,Three White Soldiers,0,0,0,-2708.0
+Total,Three Black Crows,0,0,0,-2708.0
+Total,Bullish Harami,0,0,0,-2708.0
+Total,Bearish Harami,0,0,0,-2708.0
+Total,Bullish Marubozu,1,0,-179.75,-2887.75
+Total,Bearish Marubozu,0,0,0,-2708.0

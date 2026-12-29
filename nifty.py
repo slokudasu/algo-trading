@@ -1,11 +1,12 @@
 ﻿"""Offline opening-range experiment using saved Kite one-minute responses."""
 import argparse
 from copy import deepcopy
+from candle_patterns import analyze, pattern_priority
 import json
 import math
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from strategy import assess, loss_controls, underlying_check
-from rolling import scan_windows, levels
+from rolling import scan_windows, levels, recheck
 from market_flow import flow_score, latest_sweep
 from statistics import median
 from signal_strategies import LEGACY_PROFILES, PROFILES, RISK_PLAN, MIN_RISK, MAX_RISK, MIN_GAIN, MAX_GAIN
@@ -32,10 +33,13 @@ PAPER_SESSIONS = ((0, 75, 4), (75, 150, 1), (150, 225, 1),
 MAX_SETUPS = sum(n for _, _, n in PAPER_SESSIONS)
 
 
-def entry_budget(minute):
-    if not 0 <= minute < PAPER_SESSIONS[-1][1]:
+DAILY_SESSIONS = ((0, 75, 3), (75, 150, 2), *PAPER_SESSIONS[2:])
+
+
+def entry_budget(minute, sessions=PAPER_SESSIONS):
+    if not 0 <= minute < sessions[-1][1]:
         return 0
-    return sum(n for left, _, n in PAPER_SESSIONS if minute >= left)
+    return sum(n for left, _, n in sessions if minute >= left)
 
 
 def candidate_rank(candidate, paced):
@@ -43,7 +47,7 @@ def candidate_rank(candidate, paced):
     spread = meta.get("ask", 0) - meta.get("bid", 0)
     if paced and meta.get("bid", 0) > 0:
         spread /= meta["bid"]
-    return (-meta.get("score", 0), -meta.get("flow_score", 0), spread,
+    return (-meta.get("pattern_score", 0), -meta.get("score", 0), -meta.get("flow_score", 0), spread,
             -meta.get("relative_volume", 0) if paced else 0, meta.get("strike", 0))
 
 
@@ -296,7 +300,17 @@ def momentum_exit(recent, held, review, breakeven):
     return None
 
 
-def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False, replay_cache=None, paced=False, research=None, baseline_exits=False):
+def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, as_of=None, fixed=False, guarded=True, momentum=True, morning_only=False, confirmed=False, filtered=False, enhanced=False, rupee_exits=False, scan=None, scalp=None, hold_minutes=3, rolling=False, active_from=None, independent_replay=False, strategies=None, dynamic_exits=False, replay_cache=None, paced=False, research=None, baseline_exits=False, pattern_entries=None,
+                     new_schedule=False, recheck_breakouts=False, confirm_rechecks=False):
+    if confirm_rechecks and not (pattern_entries and recheck_breakouts):
+        raise ValueError("Confirmed rechecks need pattern analysis and rechecks")
+    if (new_schedule or recheck_breakouts) and not paced:
+        raise ValueError("Expanded selection requires the shared daily paper limits")
+    schedule = DAILY_SESSIONS if new_schedule else PAPER_SESSIONS
+    if pattern_entries not in (None, "rank", "require"):
+        raise ValueError("Unknown pattern selection mode")
+    if pattern_entries and not paced:
+        raise ValueError("Pattern entries require the shared daily paper limits")
     if baseline_exits and (as_of is not None or scan is not None or replay_cache is not None):
         raise ValueError("Baseline comparison requires offline fixed strikes")
     if research and (as_of is not None or not paced or replay_cache is not None):
@@ -348,6 +362,12 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
     if len(dates) != 1:
         raise ValueError("Provide one session at a time")
     start = datetime.combine(dates.pop(), datetime.min.time(), IST).replace(hour=9, minute=15)
+    if pattern_entries:
+        cutoff = as_of.replace(second=0, microsecond=0) if as_of else None
+        opening_minute = start.hour*60 + start.minute
+        pattern_frames = {name: analyze([(t.strftime("%H:%M"), *spot[t]) for t in sorted(spot)
+                                         if cutoff is None or t < cutoff])
+                          for name, (spot, *_) in instruments.items()}
     # Preserve old 09:15–10:30 replays without treating missing future candles
     # as completed bars. Reserve ten exit minutes after the final possible entry.
     scan_end = MORNING_END if morning_only else SCAN_END
@@ -441,9 +461,14 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
             if closed <= max(opened, prior_high):
                 return dict(status="Skipped: option breakout unconfirmed", side=side,
                             net_inr=0, ending_inr=cash)
+        identity = name, entry_time-MINUTE, side, metadata.get("strike")
         if as_of is not None and entry_time not in option and as_of < entry_time + MINUTE:
-            return dict(status="Breakout detected. Waiting for option opening price", side=side)
-        entry = bar(option, i + 1)[0] + slip
+            opening_price = scan.reported_open(identity, entry_time, as_of) if scan and getattr(scan, "expanded", False) else None
+            if opening_price is None:
+                return dict(status="Breakout detected. Waiting for option opening price", side=side)
+        else:
+            opening_price = bar(option, i + 1)[0]
+        entry = opening_price + slip
         if enhanced:
             entry = round(max(entry, metadata["ask"] + slip), 8)
         # Reserve the purchase against cash. Only planned stop risk consumes
@@ -469,7 +494,6 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
             if momentum and history[-1][3] < math.fsum(c[3] for c in history[:-1]) / 5:
                 return dict(status="Skipped: premium below its prior five-close average",
                             side=side, net_inr=0, ending_inr=cash)
-        identity = name, entry_time-MINUTE, side, metadata.get("strike")
         new_plan = uncapped = adaptive = False
         if rolling:
             saved_plan = scan.risk_plans.get(identity) if scan is not None else None
@@ -682,7 +706,7 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
     caching = (replay_cache is not None and rolling and scan is not None and as_of is not None
                and not any(day.incomplete_windows for day in days.values()))
     if caching:
-        signature = (start, paced, active_from, fees, slip, capital, daily_loss, strategies,
+        signature = (start, paced, schedule, recheck_breakouts, confirm_rechecks, pattern_entries, active_from, fees, slip, capital, daily_loss, strategies,
                      dynamic_exits, confirmed, momentum,
                      tuple((n, scan.sources[n][:2], inputs[3]) for n, inputs in instruments.items()))
         if replay_cache.get("key") == signature and replay_cache["through"] <= as_of:
@@ -788,9 +812,18 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                             ideas.append((found["side"], found["boundary"], None, None,
                                           found["meta"]))
                         continue
-                    if i not in rolling_signals[name]:
+                    setup, reason = rolling_signals[name].get(i, (None, None))
+                    if setup is None and recheck_breakouts:
+                        floor = max(resume, WINDOWS[window][0])
+                        setup = recheck(rolling_signals[name], spot, start, i, floor)
+                    if setup is None:
                         continue
-                    setup, reason = rolling_signals[name][i]
+                    if setup.kind == "recheck" and confirm_rechecks:
+                        vote, _, _ = pattern_priority(pattern_frames[name], setup.side, opening_minute+i+1)
+                        if vote <= 0:
+                            day.skipped.append(dict(window=window, side=setup.side, net_inr=0,
+                                status="Skipped: recheck lacks candle support", ending_inr=capital+portfolio.net))
+                            continue
                     if setup.kind == "retest" and setup.minute < resume:
                         continue
                     side, boundary = setup.side, setup.level
@@ -865,7 +898,7 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                                                 side=side, net_inr=0, ending_inr=capital+portfolio.net))
                         continue
                 ideas = [(side, boundary, None, None, {})]
-            if paced and len(portfolio.trades) >= entry_budget(i+1):
+            if paced and len(portfolio.trades) >= entry_budget(i+1, schedule):
                 day.status = "Session allocation filled"
                 continue
             for side, boundary, setup, context, pre_meta in ideas:
@@ -921,6 +954,17 @@ def simulate_indices(instruments, fees, slip, capital=None, daily_loss=None, *, 
                         day.watch_note = f"{side} setup skipped. {reason}."
                     day.skipped.append(dict(status="Skipped: " + reason, window=window,
                                             side=side, net_inr=0, ending_inr=capital+portfolio.net))
+        if pattern_entries:
+            qualified = []
+            for candidate in candidates:
+                name, side, _, _, meta = candidate
+                score, support, opposed = pattern_priority(pattern_frames[name], side, opening_minute+i+1, opening_minute)
+                if pattern_entries == "require" and score <= 0:
+                    days[name].watch_note = f"{side} waiting for directional candle support"
+                    continue
+                meta.update(pattern_score=score, pattern_support=support, pattern_opposed=opposed)
+                qualified.append(candidate)
+            candidates = qualified
         candidates.sort(key=lambda candidate: candidate_rank(candidate, paced))
         for name, side, option, lot, metadata in candidates:
             day = days[name]

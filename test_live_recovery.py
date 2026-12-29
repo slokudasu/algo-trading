@@ -14,6 +14,50 @@ from strike_scan import StrikeScan
 
 
 class LiveRecoveryTests(unittest.TestCase):
+    @patch("upstox_dashboard.datetime")
+    def test_live_cache_reuses_closed_minutes_but_retries_gaps(self, clock):
+        from upstox_dashboard import Market
+        market = Market("test")
+        market.flow = LiveFlow(market)
+        start = self.case.start
+        day = start.date()
+        def row(i, price):
+            return [(start+i*MINUTE).isoformat(), price, price, price, price, 45]
+        market._get = Mock(side_effect=[
+            {"candles":[row(0,10), row(1,11)]},
+            {"candles":[row(0,10), row(2,12)]},
+            {"candles":[row(1,14), row(2,12)]}])
+        clock.now.return_value = start + MINUTE
+        market.begin_snapshot(day)
+        first = market.candles("CE", day)
+        first.quotes[start] = (9, 10)
+        market.begin_snapshot(day)
+        cached = market.candles("CE", day)
+        self.assertEqual(cached.volume[start], 45)
+        self.assertFalse(cached.quotes)
+        self.assertNotIn(start+MINUTE, cached)
+        market._get.assert_called_once()
+        clock.now.return_value = start + 3*MINUTE
+        market.begin_snapshot(day)
+        self.assertNotIn(start+MINUTE, market.candles("CE", day))
+        market.begin_snapshot(day)
+        self.assertEqual(market.candles("CE", day)[start+MINUTE][3], 14)
+        self.assertEqual(market._get.call_count, 3)
+
+    def test_previous_close_skips_repeat_holiday_lookups(self):
+        from upstox_dashboard import Market
+        from datetime import timedelta
+        market = Market("test")
+        day = self.now.date()
+        previous = day - timedelta(days=1)
+        market.last_session = Mock(return_value=({self.now:(1,2,1,2)}, previous))
+        for _ in range(6):
+            market.begin_snapshot(day)
+            self.assertEqual(market._last_close("index", previous), 2)
+        market.last_session.assert_called_once()
+        market.begin_snapshot(day+timedelta(days=1))
+        self.assertFalse(market._previous_closes)
+
     def setUp(self):
         self.case = test_rolling.RollingTests()
         self.case.make_session(count=1)
@@ -118,4 +162,4 @@ class LiveRecoveryTests(unittest.TestCase):
             cache.get()
             self.assertTrue(cache.running)
             cache._update(100)
-            self.assertEqual(cache.refresh,102)
+            self.assertEqual(cache.refresh,110)

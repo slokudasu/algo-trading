@@ -2,12 +2,14 @@
 import argparse
 from contextlib import contextmanager
 import paper_history
+from candle_patterns import annotations, analyze, evidence
 import crude_mini
 import mini_signals
-from strike_scan import StrikeScan
+from strike_scan import MinuteRecorder, StrikeScan
 from live_quotes import quote as live_quote
 from market_flow import LiveFlow, latest_sweep, sweep
 from signal_alerts import SoundAlerts, live_alerts, preview_wav
+from whatsapp_alerts import WhatsAppAlerts
 import base64
 import gzip
 import hashlib
@@ -22,7 +24,7 @@ import time
 import threading
 from functools import lru_cache
 import webbrowser
-from collections import Counter
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPSConnection, HTTPException
@@ -31,9 +33,9 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from dashboard import chart, demo, trailing_display
-from nifty import read as read_candles
+from nifty import CandleSeries, read as read_candles, sideways_market
 from mysql_journal import JournalError, MiniArchive, local_journal
-from nifty import PAPER_SESSIONS, entry_budget, Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, DAILY_LOSS_LIMIT, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices, PAPER_CAPITAL, MAX_PURCHASE
+from nifty import PAPER_SESSIONS, DAILY_SESSIONS, entry_budget, Session, IST, MAX_SETUPS, MINUTE, SESSION_MINUTES, RISK_FRACTION, DAILY_LOSS_LIMIT, EARLY_RANGE_MINUTES, WINDOWS, parse_candles, simulate_indices, PAPER_CAPITAL, MAX_PURCHASE
 from signal_strategies import PROFILES, MIN_RISK, MAX_RISK, MIN_GAIN, MAX_GAIN
 
 INDEX = "NSE_INDEX|Nifty 50"
@@ -68,8 +70,47 @@ class NoSession(DataError):
     """The exchange has no session for this date, so quotes come from the last one."""
 
 
+class RequestBudget:
+    """Share rolling Upstox REST quotas across scanner and chart threads."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.calls = deque()
+        self.retry_at = 0
+        self.delay = 15
+
+    def usage(self):
+        with self.lock:
+            now = time.monotonic()
+            return {"last_minute": sum(t > now-60 for t in self.calls),
+                    "last_30_minutes": sum(t > now-1800 for t in self.calls)}
+
+    def acquire(self):
+        with self.lock:
+            now = time.monotonic()
+            while self.calls and self.calls[0] <= now - 1800:
+                self.calls.popleft()
+            for count, seconds in ((45, 1), (450, 60), (1900, 1800)):
+                if len(self.calls) >= count:
+                    self.retry_at = max(self.retry_at, self.calls[-count] + seconds)
+            if now < self.retry_at:
+                raise DataError(f"Upstox rate limit. Retry in {math.ceil(self.retry_at-now)}s.")
+            self.calls.append(now)
+
+    def limited(self, header):
+        with self.lock:
+            now = time.monotonic()
+            wait = int(header) if isinstance(header, str) and header.isdecimal() else 0
+            if now >= self.retry_at:
+                if now - self.retry_at > 300:
+                    self.delay = 15
+                self.retry_at = now + self.delay
+                self.delay = min(120, self.delay * 2)
+            self.retry_at = max(self.retry_at, now + wait)
+
+
 class Market:
-    def __init__(self, token):
+    def __init__(self, token, budget=None):
+        self.budget = budget or RequestBudget()
         if not token or not token.isascii() or not token.isprintable() or " " in token:
             raise DataError("Enter just the Upstox Analytics Token without a Bearer prefix.")
         self._token = token
@@ -84,6 +125,7 @@ class Market:
         self._comparison = {}
         self._cache_day = None
         self._closed = {}
+        self._previous_closes = {}
         self.scan_history = {}
         self.flow = None
         # Load trusted certificates once for all market data requests.
@@ -111,6 +153,7 @@ class Market:
             self._quotes.clear()
             self._bars.clear()
             self._closed.clear()
+            self._previous_closes.clear()
             self.scan_history.clear()
             self.replay_cache.clear()
             self.quote_view = None
@@ -119,6 +162,7 @@ class Market:
     def begin_snapshot(self, day):
         if day != self._cache_day:
             self._closed.clear()
+            self._previous_closes.clear()
             self.scan_history.clear()
             self.replay_cache.clear()
             self.quote_view = None
@@ -152,6 +196,7 @@ class Market:
         raise failure
 
     def _request(self, path, token):
+        self.budget.acquire()
         conn = HTTPSConnection("api.upstox.com", timeout=8, context=self._tls)
         try:
             conn.request("GET", path, headers={"Accept": "application/json",
@@ -159,6 +204,8 @@ class Market:
                                               "Authorization": "Bearer " + token})
             response = conn.getresponse()
             if response.status != 200:
+                if response.status == 429:
+                    self.budget.limited(response.getheader("Retry-After"))
                 hint = {401: "Check your Upstox Analytics Token.",
                         403: "Check Upstox market data permissions.",
                         429: "Rate limit reached. Retry later."}
@@ -370,8 +417,20 @@ class Market:
 
     def _last_close(self, key, day):
         """Latest close for a key, stepping back over weekends and holidays."""
+        if (key, day) in self._previous_closes:
+            return self._previous_closes[key, day]
+        if self.flow is not None and self.flow.day == day:
+            indices, prices = self.flow.display()
+            tick = indices.get(key) or prices.get(key)
+            if tick and 0 <= time.time()*1000 - tick[0] <= 5000:
+                return tick[1][3]
         bars, _ = self.last_session(key, day)
-        return bars[max(bars)][3] if bars else None
+        if not bars:
+            return None
+        price = bars[max(bars)][3]
+        if self._cache_day and day < self._cache_day:
+            self._previous_closes[key, day] = price
+        return price
 
     def _premium(self, contract, day):
         """Reuse the last close for nearby requests within a polling cycle."""
@@ -419,6 +478,25 @@ class Market:
         cache_key = (key, day, historical)
         if self._cache_day is not None and cache_key in self._bars:
             return self._bars[cache_key]
+        # Only reuse REST-confirmed closes. Never promote a forming tick at rollover.
+        if not historical and self._cache_day == day and self.flow is not None:
+            now = datetime.now(IST)
+            minute = now.replace(second=0, microsecond=0)
+            start = minute.replace(hour=9, minute=15)
+            known = self._closed.get(key, {})
+            elapsed = (minute-start)//MINUTE
+            if (now.date() == day and 0 < elapsed < SESSION_MINUTES
+                    and minute-MINUTE in known and len(known) >= elapsed
+                    and all(start+i*MINUTE in known for i in range(elapsed))):
+                bars = CandleSeries()
+                for stamp, (ohlc, volume) in known.items():
+                    if stamp < minute:
+                        bars[stamp] = ohlc
+                        if volume is not None:
+                            bars.volume[stamp] = volume
+                # Quotes and replay metadata must remain private to this snapshot.
+                self._bars[cache_key] = bars
+                return bars
         instrument = quote(key, safe="")
 
         def fetch(path):
@@ -504,7 +582,7 @@ def _draw_candles(candles, geometry, offset=0):
     parts = []
     for i, (opening, high, low, close) in enumerate(candles, offset):
         px = left + (i + .5) * step
-        color = "#087c66" if close >= opening else "#bd4552"
+        color = "#00b386" if close >= opening else "#ff5630"
         parts.append(f'<line x1="{px:.1f}" y1="{y(high):.1f}" x2="{px:.1f}" '
                      f'y2="{y(low):.1f}" stroke="{color}"/>')
         hi, lo = y(max(opening, close)), y(min(opening, close))
@@ -518,13 +596,38 @@ def _completed_candles(candles, geometry):
     return _draw_candles(candles, geometry)
 
 
-def canvas_chart(bars):
+def index_trend(bars, now):
+    """Classify the latest eleven consecutive closed regular-session candles."""
+    start = now.replace(hour=9, minute=15, second=0, microsecond=0)
+    end = min(now.replace(second=0, microsecond=0), start + SESSION_MINUTES*MINUTE)
+    if end - MINUTE not in bars:
+        end -= MINUTE  # The provider can publish a close partway into the next minute.
+    if end < start + 11*MINUTE:
+        return ""
+    recent = [bars.get(end-i*MINUTE) for i in range(11, 0, -1)]
+    if None in recent:
+        return ""
+    for direction, label in ((1, "Uptrend"), (-1, "Downtrend")):
+        if not sideways_market(recent, direction, end):
+            return label
+    return "Sideways"
+
+
+def chart_patterns(rows, session, opening=555, now=None):
+    now = now or datetime.now(IST)
+    cutoff = now.hour*60 + now.minute if session == now.date() else 1440
+    return annotations(rows, cutoff, opening)
+
+
+def canvas_chart(bars, *, opening=555, now=None):
     """Send one set of candle data for the interactive main chart."""
     if not bars:
         return ""
     volume = getattr(bars, "volume", {})
-    rows = [[f"{t.hour:02}:{t.minute:02}", *bars[t], volume.get(t)] for t in sorted(bars)]
-    payload = json.dumps(rows, separators=(",", ":"), allow_nan=False)
+    rows = [[f"{t.hour:02}:{t.minute:02}", *bars[t], volume.get(t)]
+            for t in sorted(bars) if now is None or t <= now]
+    patterns = chart_patterns(rows, min(bars).date(), opening, now)
+    payload = json.dumps(dict(rows=rows, patterns=patterns), separators=(",", ":"), allow_nan=False)
     return ('<div role="img" aria-label="One-minute candles for the session">'
             f'<template data-session="{min(bars).date()}">{payload}</template></div>')
 
@@ -544,7 +647,7 @@ def index_chart(bars):
     left, right, head, foot = 6, 76, 14, 24
     plot_w, plot_h = width - left - right, height - head - foot
     step = plot_w / len(times)
-    body = max(1.0, step * .7)
+    body = max(1.0, min(24, step * .64))
 
     def x(i):
         return left + (i + .5) * step
@@ -556,17 +659,22 @@ def index_chart(bars):
     # rescale or new minute changes the key, including all geometry inputs.
     geometry = (top, bottom, left, head, plot_h, step, body)
     history = tuple(tuple(bars[t]) for t in times[:-1])
-    parts = [_completed_candles(history, geometry),
-             _draw_candles((bars[times[-1]],), geometry, len(history))]
+    parts = []
     last = bars[times[-1]][3]
+    for n in range(7):
+        level = bottom + (top-bottom)*n/6
+        py = y(level)
+        parts.append(f'<path d="M{left} {py:.1f}H{width-right}" stroke="#f1f2f4"/>')
+        if abs(py-y(last)) > 21:
+            parts.append(f'<text class="axis" x="{width-right+5}" y="{py+4:.1f}" fill="#535b72">{level:,.2f}</text>')
+    parts.extend([_completed_candles(history, geometry),
+             _draw_candles((bars[times[-1]],), geometry, len(history))])
+    color = "#00b386" if last >= bars[times[-1]][0] else "#ff5630"
     parts.append(f'<line x1="{left}" y1="{y(last):.1f}" x2="{width-right}" y2="{y(last):.1f}" '
-                 f'stroke="#335fdb" stroke-dasharray="4 4"/>')
+                 f'stroke="{color}" stroke-dasharray="1 2"/>')
+    parts.append(f'<path class="axis" d="M{width-right} {y(last)-10:.1f}h{right}v20h-{right}Z" fill="{color}"/>')
     parts.append(f'<text class="axis" x="{width-right+5}" y="{y(last)+5:.1f}" '
-                 f'fill="#335fdb">{last:,.2f}</text>')
-    parts.append(f'<text class="axis" x="{width-right+5}" y="{y(top)+12:.1f}" '
-                 f'fill="#627184">{top:,.2f}</text>')
-    parts.append(f'<text class="axis" x="{width-right+5}" y="{y(bottom)-4:.1f}" '
-                 f'fill="#627184">{bottom:,.2f}</text>')
+                 f'fill="white">{last:,.2f}</text>')
     # Use actual candles and preserve the first and latest timestamps.
     last_index = len(times) - 1
     count = min(8, last_index)
@@ -574,6 +682,7 @@ def index_chart(bars):
         i = round(last_index * n / count) if count else 0
         anchor = "start" if not n else "end" if n == count else "middle"
         px = left if not n else width-right if n == count else x(i)
+        parts.insert(0, f'<path d="M{px:.1f} 0V{height-foot}" stroke="#f1f2f4"/>')
         extra = " minor" if n % 2 and n < count and count > 4 else ""
         parts.append(f'<text class="tick{extra}" x="{px:.1f}" y="{height-6}" fill="#627184" '
                      f'text-anchor="{anchor}">{times[i]:%H:%M}</text>')
@@ -711,10 +820,12 @@ def chain_chart(request, client):
     if not key:
         raise ValueError
     bars, session = client.last_session(key, day)
-    return dict(rows=strike_rows(bars, session), day=session.isoformat())
+    rows = strike_rows(bars, session)
+    return dict(rows=rows, day=session.isoformat(),
+                patterns=chart_patterns(rows, session, 540 if name == "CRUDEOILM" else 555))
 
 
-def strike_chart(request):
+def strike_chart(request, budget=None):
     day_text, name, side, value, clock = request.split("/")
     day = date.fromisoformat(day_text)
     today = datetime.now(IST).date()
@@ -737,7 +848,7 @@ def strike_chart(request):
         key = next((p[2] for p in picks if p[0] == strike), None)
         if not key:
             return ""
-    client = Market(DEFAULT_TOKEN)
+    client = Market(DEFAULT_TOKEN, budget)
     client.reload_credentials()
     if day == today:
         _, contracts = client.contracts(day, INDICES[name])
@@ -746,13 +857,37 @@ def strike_chart(request):
     return strike_rows(client.candles(key, day, historical=day < today), day) if key else []
 
 
-def signal_grid(sessions, strikes=None):
+def signal_grid(sessions, strikes=None, charts=None):
     trades = sorted(((t["entry_bar"], name, t) for name, day in sessions.items()
                      for t in day.trades if "entry_bar" in t), key=lambda item: item[0])
     if not trades:
         return ""
     rows = []
+    studies = {}
     for number, (when, name, trade) in enumerate(trades, 1):
+        study = ""
+        bars = (charts or {}).get(name)
+        if "pattern_score" in trade:
+            support = escape(", ".join(trade["pattern_support"]))
+            opposition = escape(", ".join(trade["pattern_opposed"]) or "none")
+            score = trade["pattern_score"]
+            label = {0: "Mixed or neutral"}.get(score, support if score > 0 else "Opposed by "+opposition)
+            study = (f'<small class="pattern-verdict" data-match="{int(score>0)}" '
+                     f'title="Support: {support or "none"}. Opposed: {opposition}">'
+                     f'{score:+d} {label}</small>')
+        elif bars and when.date() == min(bars).date():
+            if name not in studies:
+                studies[name] = analyze(strike_rows(bars, when.date()))
+            end = when.hour*60 + when.minute
+            directions, patterns, side = evidence(studies[name], end)
+            summary = ", ".join(pattern for pattern, _ in patterns) or "No pattern"
+            detail = " / ".join("up" if d > 0 else "down" if d < 0 else "flat or missing"
+                                for d in directions)
+            match = side == trade["side"]
+            verdict = "Confirmed" if match else "Unconfirmed"
+            study = (f'<small class="pattern-verdict" data-match="{int(match)}" '
+                     f'title="Study only at entry. {summary}. 1m / 5m / 15m: {detail}">'
+                     f'Pattern: {verdict}</small>')
         sold = trade["exit_bar"].strftime("%H:%M") if "exit_bar" in trade else "-"
         exit_price = f'{trade["exit"]:.2f}' if trade.get("exit") is not None else "-"
         if trade.get("ambiguous"):
@@ -776,13 +911,13 @@ def signal_grid(sessions, strikes=None):
                  "timeout": "partial", "reversal": "partial"}.get(trade.get("reason"), "open")
         marker = f' class="trade-{state}"'
         rows.append(f'<tr{marker}><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
-                    f'<td>{name} {trade["side"]}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
+                    f'<td>{name} {trade["side"]}{study}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
                     f'{levels}<td>{exit_price}</td><td>{sold}</td><td{pnl}>{net}</td></tr>')
     return (f'<div class="signal-grid"><table><thead><tr>{SIGNAL_HEADING}'
             '</tr></thead><tbody>' + "".join(reversed(rows)) + '</tbody></table></div>')
 
 
-def render_hits(sessions, strikes=None):
+def render_hits(sessions, strikes=None, charts=None):
     """Group actual paper exits by cause, counting a raised stop only once."""
     if not any(session.trades for session in sessions.values()):
         return ""
@@ -822,7 +957,7 @@ def render_hits(sessions, strikes=None):
             f'<div class="hit-grid"><table><thead><tr><th scope="col">Index</th>'
             f'<th scope="col">Call / Put</th><th scope="col">Buy price · IST</th>{headers}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>'
-            f'<div class="signal-list">{signal_grid(sessions, strikes)}</div>'
+            f'<div class="signal-list">{signal_grid(sessions, strikes, charts)}</div>'
             '<p class="exit-notes">SL includes initial and trailing stops. TR means target reached. '
             'Points are exit minus entry per option unit, including simulated slippage and excluding fees. '
             'Buy prices are simulated option premiums. Only closed trades count toward exit totals.</p></section>')
@@ -913,14 +1048,18 @@ def render_windows(sessions, now, unavailable=False, idle=False, *, paced=False)
     return "".join(cells)
 
 
+EXPANDED_START = date(2026, 12, 30)
+
+
 def session_targets(sessions, now):
     start = now.replace(hour=9, minute=15, second=0, microsecond=0)
     entries = [(t["entry_bar"] - start)//MINUTE for day in sessions.values() for t in day.trades]
     cells = []
-    for left, right, target in PAPER_SESSIONS:
+    schedule = DAILY_SESSIONS if now.date() >= EXPANDED_START else PAPER_SESSIONS
+    for left, right, target in schedule:
         begin, end = start + left*MINUTE, start + right*MINUTE
         taken = sum(left <= m < right for m in entries)
-        carry = max(0, entry_budget(left) - target - sum(m < left for m in entries))
+        carry = max(0, entry_budget(left, schedule) - target - sum(m < left for m in entries))
         style = "next" if now < begin else "watch" if now < end else "filled" if taken else "skip"
         detail = "Scheduled" if now < begin else f"{carry} carried in"
         cells.append(f'<li class="{style}"><time>{begin:%H:%M}&ndash;{end:%H:%M}</time>'
@@ -982,8 +1121,10 @@ def dashboard_response(body, seeds, flow, now, *, stale=False):
     elif stale or data.get("day", now.date().isoformat()) != now.date().isoformat():
         data["signal_status"] = "Previous signals only"
         data["alerts"] = []
+        for item in data["indices"].values():
+            item["trend"] = ""
     elif state in ("Streaming", "Awaiting fresh quotes") and not data.get("signals_ready", True):
-        data["signal_status"] = "Waiting for candles"
+        data["signal_status"] = data.get("feed_warning") or "Waiting for candles"
     else:
         data["signal_status"] = ""
     data["poll_seconds"] = {"Streaming": 1, "Pre-open": 5,
@@ -998,6 +1139,11 @@ def live_display(data, seeds, flow, now):
     ms = int(now.timestamp()*1000)
     if not flow or flow.day != now.date() or not SESSION_OPEN <= (now.hour, now.minute) < (15, 30):
         return
+    def fresh(stamp):
+        # Broker timestamps can lead the PC clock. Never show a future minute.
+        age = ms - stamp
+        return 0 <= age <= 5000 or (-2000 <= age < 0 and stamp//60000 == ms//60000)
+
     indices, prices = flow.display()
     data.setdefault("live_quotes", {}).update(upstox=flow.status, kite=flow.kite.status)
     backup = flow.kite.snapshot()
@@ -1005,7 +1151,7 @@ def live_display(data, seeds, flow, now):
         item = data["indices"][name]
         rows, keys, spot, reference, breaks, history, active, premium_history = seed
         tick = indices.get(INDICES[name])
-        current = tick and 0 <= ms-tick[0] <= 5000 and tick[0]//60000 == ms//60000
+        current = tick and fresh(tick[0]) and tick[0]//60000 == ms//60000
         status = "Index snapshot"
         if current:
             stamp = datetime.fromtimestamp(tick[0]/1000, IST)
@@ -1017,10 +1163,11 @@ def live_display(data, seeds, flow, now):
                 opened, h, l, _ = history[minute]
                 high, low = max(high, h), min(low, l)
             bars[minute] = opened, high, low, spot
-            status = f"Live index {stamp:%H:%M:%S} IST"
+            status = f"Live index {stamp:%a %d %b %Y %H:%M:%S} IST"
             item["chart"] = (f'<div class="row caption">Index · 1 min candles<b>{status} · forming</b></div>'
-                             f'{canvas_chart(bars)}')
+                             f'{canvas_chart(bars, now=now)}')
         fresh_count = 0
+        option_bars = {}
         premium = ""
         updated = []
         for base in rows:
@@ -1032,10 +1179,10 @@ def live_display(data, seeds, flow, now):
                 key = keys.get(identity)
                 sample = prices.get(key)
                 alt = backup.get(key)
-                if sample and 0 <= ms-sample[0] <= 5000:
+                if sample and fresh(sample[0]):
                     sample_ms, candle, oi = sample
                     price = candle[3]
-                elif alt and 0 <= ms-alt["ms"] <= 5000 and alt["ltp"] > 0:
+                elif alt and fresh(alt["ms"]) and alt["ltp"] > 0:
                     sample_ms, candle = alt["ms"], None
                     price, oi = alt["ltp"], alt["oi"]
                 else:
@@ -1044,6 +1191,8 @@ def live_display(data, seeds, flow, now):
                 row[field] = dict(leg, market_data=dict(leg.get("market_data") or {},
                                                        ltp=price, oi=oi, streaming=True))
                 fresh_count += 1
+                if sample_ms//60000 == ms//60000 and price > 0:
+                    option_bars[f"{strike:g}:{side}"] = candle or (price,)*4
                 if identity == active:
                     premium = f" · {strike:,.0f} {side} LTP ₹{price:,.2f}"
                     if candle and premium_history and sample_ms//60000 == ms//60000:
@@ -1057,10 +1206,28 @@ def live_display(data, seeds, flow, now):
                                            f'<b>1 min · forming</b></div>'
                                            f'<div class="chart">{index_chart(bars)}</div>')
         item["chain"] = chain_table(updated, spot, breaks, reference)
-        item["live"] = dict(index_ms=tick[0] if current else None, fresh_options=fresh_count)
+        item["live"] = dict(index_ms=tick[0] if current else None, fresh_options=fresh_count,
+                            minute=now.strftime("%H:%M"), option_bars=option_bars)
         item["signal"] = (f'<div class="mini"><span>{status} · {fresh_count} streaming options'
                           f'{premium}</span></div>' + item["signal"])
 
+
+
+def saved_index_chart(name, through, newer_than):
+    """Find newer regular-session candles for display only, never for trading."""
+    filename = "spot.json" if name == "NIFTY" else "sensex_spot.json"
+    for offset in range(7):
+        day = through - timedelta(days=offset)
+        if newer_than and day <= newer_than:
+            break
+        try:
+            bars = read_candles(paper_history.ROOT / day.isoformat() / filename)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            continue
+        if bars and all(t.date() == day and SESSION_OPEN <= (t.hour, t.minute) < (15, 30)
+                        for t in bars):
+            return bars, day
+    return None
 
 
 def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None, active_from=None, display_seeds=None, publish_alerts=None):
@@ -1070,9 +1237,13 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     folder = paper_history.ROOT / now.date().isoformat()
     prices, expiries, chains, labels, inputs, errors = {}, {}, {}, {}, {}, {}
     charts, chart_days = {}, {}
+    chart_cutoff = now.date() - timedelta(days=int((now.hour, now.minute) < SESSION_OPEN))
     # Preserve the existing paper ledger on deployment day and earlier dates.
     paced = filtered and feed == "paper" and now.date() >= date(2026, 12, 24)
-    scan = StrikeScan(folder, market, now.date(), require_verified=paced) if filtered and feed == "paper" else None
+    # Leave previously recorded paper sessions under their original selection rules.
+    rank_patterns = paced and now.date() >= date(2026, 12, 29)
+    expanded = paced and now.date() >= EXPANDED_START
+    scan = StrikeScan(folder, market, now.date(), require_verified=paced, expanded=expanded) if filtered and feed == "paper" else None
     clock = (now.hour, now.minute)
     preopen = now.weekday() < 5 and MONITOR_START <= clock < SESSION_OPEN
     trading_day = now.weekday() < 5 and clock >= SESSION_OPEN
@@ -1091,6 +1262,11 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 else:
                     auction_note += " · Insufficient movement or coverage"
             expiry, contracts = market.contracts(now.date(), index)
+            if expanded and isinstance(market, Market) and market.flow and SESSION_OPEN <= clock < (15, 30):
+                feed = market.flow
+                if getattr(feed, "recorder", None) is None:
+                    feed.recorder = MinuteRecorder(feed, folder, fees, slip)
+                feed.recorder.watch(name, index, expiry, contracts)
             expiries[name] = expiry.strftime("%d %b %Y")
             rows = market.chain(expiry, index, now.date())
             observed = datetime.now(IST)
@@ -1113,7 +1289,10 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 else:
                     labels[name] = f"{len(rows)} strikes checked"
                 labels[name] += f"<br>{auction_note}"
-                charts[name], chart_days[name] = auction, now.date()
+                try:
+                    charts[name], chart_days[name] = market.last_session(index, chart_cutoff)
+                except Exception:
+                    pass  # Chart availability must not interrupt pre-open checks.
                 continue
             if trading_day:
                 try:
@@ -1138,7 +1317,11 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                             allowed = scan.allowed[name]
                             call = f'{allowed["CE"]:,.0f}' if "CE" in allowed else "Unavailable"
                             put = f'{allowed["PE"]:,.0f}' if "PE" in allowed else "Unavailable"
-                            labels[name] += f'<span>CE below ATM · {call} | PE above ATM · {put}</span>'
+                            if expanded:
+                                strikes_text = " / ".join(f"{k:,.0f}" for k in scan.ladders.get(name, []))
+                                labels[name] += f'<span>CE + PE around ATM: {strikes_text or "Waiting for quotes"}</span>'
+                            else:
+                                labels[name] += f'<span>CE below ATM · {call} | PE above ATM · {put}</span>'
                             if name in scan.latest:
                                 for side in ("CE", "PE"):
                                     if not picks[side]:
@@ -1170,7 +1353,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
             try:
                 charts[name], chart_days[name] = (
                     (inputs[name][0], now.date()) if inputs.get(name) and inputs[name][0]
-                    else market.last_session(index, now.date()))
+                    else market.last_session(index, chart_cutoff))
             except Exception:
                 pass  # The chart is optional and must never pause the signals.
         except DataError as exc:
@@ -1203,6 +1386,9 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                                         enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan,
                                         rolling=filtered, active_from=active_from, paced=paced,
                                         replay_cache=market.replay_cache if monitor and scan else None,
+                                        pattern_entries="rank" if rank_patterns else None,
+                                        new_schedule=expanded, recheck_breakouts=expanded,
+                                        confirm_rechecks=expanded,
                                         strategies=STRATEGIES if filtered else None)
         except (OSError, HTTPException):
             errors["Session"] = "Strike history unavailable. Retrying."
@@ -1242,7 +1428,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
             else:
                 if paced:
                     minute = (now - now.replace(hour=9, minute=15, second=0, microsecond=0)) // MINUTE
-                    slots = max(0, entry_budget(minute) - count)
+                    slots = max(0, entry_budget(minute, DAILY_SESSIONS if expanded else PAPER_SESSIONS) - count)
                     warnings.insert(0, f"{slots} available this session including carryover")
                 warnings.insert(0, f"Daily goal {MAX_SETUPS} · {remaining} remaining")
         total = " | ".join(warnings + [total])
@@ -1267,8 +1453,10 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                                headline=f'{name} {trade["side"]} - {strike:,.0f} | Buy - {trade["entry"]:.2f}'
                                         f' | SL - {trade["stop"]:.2f} | TR - {trade["target"]:.2f}'))
     alert_version = time.time_ns() // 1000
+    warning = ("Signals paused: Upstox rate limit. Retrying automatically."
+               if not sessions and any("rate limit" in msg.lower() for msg in errors.values()) else "")
     if publish_alerts is not None:
-        publish_alerts(now.date(), alert_version, alerts)
+        publish_alerts(now.date(), alert_version, alerts, warning)
     storage = "MySQL off"
     if journal is not None:
         storage = "MySQL · waiting for complete data"
@@ -1354,24 +1542,31 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                     active = session.watch_strike, session.watch[0]
             display_seeds[name] += (dict(charts.get(name) or {}), active, premium_history)
         chart_html = ""
-        if charts.get(name):
-            label = "Today's session" if chart_days[name] == now.date() else "Last session"
-            if preopen:
-                label = "Pre-open samples"
+        bars = charts.get(name)
+        day_shown = chart_days.get(name) if bars else None
+        saved = saved_index_chart(name, chart_cutoff, day_shown) if feed == "paper" else None
+        if saved:
+            bars, day_shown = saved
+        if bars:
+            label = "Today's session" if day_shown == now.date() and clock < (15, 30) else "Last session"
+            if feed != "paper":
+                label = "Demo session"
+            elif saved:
+                label += " (saved)"
             chart_html = (f'<div class="row caption">Index · 1 min candles<b>'
-                          f'{label} · {chart_days[name]:%a %d %b %Y}</b></div>'
-                          f'{canvas_chart(charts[name])}')
+                          f'{label} · {day_shown:%a %d %b %Y}</b></div>'
+                          f'{canvas_chart(bars, now=now)}')
         indices[name] = dict(price=prices.get(name, "\u2014"), expiry=expiries.get(name, "\u2014"),
                              chain=chains.get(name, '<tr><td colspan="3">Unavailable</td></tr>'),
-                             signal=signal, chart=chart_html)
+                             signal=signal, chart=chart_html, trend=index_trend(charts.get(name) or {}, now))
     return dict(feed=feed, indices=indices, total=total, journal=storage, day=now.date().isoformat(),
                 time=now.strftime("%d %b %Y \u00b7 %H:%M:%S IST"),
                 targets=session_targets(sessions, now),
                 windows=render_windows(sessions, now, bool(errors), idle, paced=paced),
-                alerts=alerts, alert_version=alert_version,
+                alerts=alerts, alert_version=alert_version, feed_warning=warning,
                 signal_time=cutoff.strftime("%d %b %Y \u00b7 %H:%M:%S IST") if sessions else "Unavailable",
                 signals_ready=bool(sessions) and cutoff == now,
-                available=bool(sessions), hits=render_hits(sessions, None if scan else strikes))
+                available=bool(sessions), hits=render_hits(sessions, None if scan else strikes, charts))
 
 
 def snapshot(market, now, fees, slip, *, journal=None, feed="paper"):
@@ -1433,7 +1628,7 @@ def mini_snapshot(market, detailed, paper=None):
         bars, session_day = market.last_session(key, now.date())
         if bars:
             result["chart"] = (f'<div class="row caption">MCX future · 1 min<b>{session_day:%d %b %Y} IST</b></div>'
-                               f'{canvas_chart(bars)}')
+                               f'{canvas_chart(bars, opening=540, now=now)}')
     except (DataError, OSError, HTTPException, ValueError, KeyError):
         result["chart"] = "<p>Futures chart unavailable.</p>"
     stats = future.get("ohlc") or {}
@@ -1472,12 +1667,14 @@ def render_page(data, fees, slip):
         buttons.append(f'<button type="button" aria-controls="{name}" aria-pressed="{str(active).lower()}">'
                        f'{name}<strong>{item["price"]}</strong></button>')
         panels.append(panel.replace("@NAME", name).replace("@HIDDEN", "" if active else "hidden")
+                      .replace("@TREND", item.get("trend", ""))
                       .replace("@EXPIRY", item["expiry"]).replace("@CHAIN", item["chain"])
                       .replace("@SIGNAL", item["signal"]).replace("@CHART", item["chart"]))
     if MINI_ENABLED and data.get("feed") == "paper":
         buttons.append('<button type="button" aria-controls="CRUDEOILM" aria-pressed="false">'
                        'Crude Oil Mini<strong>MCX</strong></button>')
         panels.append(panel.replace('id="@NAME"', 'id="CRUDEOILM"').replace("@NAME", "Crude Oil Mini")
+                      .replace(' data-trend="@TREND"', "")
                       .replace("@HIDDEN", "hidden").replace("@EXPIRY", "…").replace("@CHAIN", "")
                       .replace("@SIGNAL", "<p>Loading MCX quotes…</p>").replace("@CHART", ""))
     return ((before + "".join(panels) + after)
@@ -1524,6 +1721,19 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
             price = 38 + min(10, max(0, i - 141)) * .6
             close = price + .6 if 141 <= i < 151 else price
             ce[start + i*MINUTE] = (price, close + .5, price - .5, close)
+    # Add intraminute variation within the demo ranges, preserving breakout gaps.
+    for prices, direction in ((spot, 1), (second_spot, -1)):
+        previous = None
+        for i, stamp in enumerate(sorted(prices)):
+            _, high, low, mid = prices[stamp]
+            radius = (high-low)/2
+            move = .43*math.sin(i*.17) + .23*math.sin(i*.53) + .21*math.sin(i*2.3)
+            close = mid + direction*radius*move
+            opening = previous if previous and low <= previous <= high else mid
+            wick = radius*(.02 + .15*abs(math.sin(i*1.7)))
+            prices[stamp] = (opening, min(high,max(opening,close)+wick),
+                             max(low,min(opening,close)-wick), close)
+            previous = close
     session = {INDEX: spot, "NIFTYCE": ce, "NIFTYPE": pe,
                INDICES["SENSEX"]: second_spot, "SENSEXCE": second_put, "SENSEXPE": second_put}
 
@@ -1548,7 +1758,7 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
                     for strike, call in zip(strikes, calls)]
 
         def candles(self, key, day, historical=False):
-            return session[key]
+            return {t: bar for t, bar in session[key].items() if t < start + minutes*MINUTE}
 
     data = snapshot_data(SampleMarket(), start + minutes * MINUTE, fees, slip, journal=journal,
                          feed="sample" if paper_plan else "demo", index_closes={INDEX: 24900, INDICES["SENSEX"]: 82300})
@@ -1582,9 +1792,13 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
                     '<a href="/demo/scroll">Reset</a></div>'
                     f'<template id="next-breakout">{render_hits(fixtures)}</template>')
         page = page.replace('<div id="live-hits">', controls + '<div id="live-hits">')
+    def sample_payload(series):
+        rows = strike_rows(series, start.date(), demo_end=start+minutes*MINUTE)
+        return json.dumps(dict(rows=rows, patterns=annotations(rows)))
+
     samples = "".join(
         f'<template data-sample="{name}/{side}/{strike}">'
-        + json.dumps(strike_rows(session[name+side], start.date(), demo_end=start+minutes*MINUTE))
+        + sample_payload(session[name+side])
         + '</template>'
         for name, strike in (("NIFTY", 25000), ("SENSEX", 82000)) for side in ("CE", "PE"))
     page = page.replace("</body>", samples + "</body>")
@@ -1683,7 +1897,7 @@ class SnapshotCache:
             return
         with self.lock:
             self.current = started, result
-            self.refresh = max(started + (60 if self.idle else (2 if self.session_aware else 4.5)), time.monotonic() + .25)
+            self.refresh = max(started + (60 if self.idle else (10 if self.session_aware else 4.5)), time.monotonic() + .25)
             self.running = self.failed = False
 
 
@@ -1697,6 +1911,7 @@ def loading_snapshot(now):
 
 def serve(market, args, journal=None):
     sound = SoundAlerts()
+    whatsapp = WhatsAppAlerts()
 
     @lru_cache(maxsize=1)
     def demo_page(scroll_test=False):
@@ -1727,15 +1942,16 @@ def serve(market, args, journal=None):
 
     mini_caches = {}
     for detailed in ((False, True) if MINI_ENABLED else ()):
-        client = Market(DEFAULT_TOKEN)
+        client = Market(DEFAULT_TOKEN, market.budget)
         mini_caches[detailed] = SnapshotCache(
             lambda client=client, detailed=detailed: mini_snapshot(client, detailed, mini_paper))
 
     class Monitor(ThreadingHTTPServer):
+        allow_reuse_address = False
         latest_alerts = None
 
-        def publish_alerts(self, day, version, alerts):
-            self.latest_alerts = (day, time.monotonic(), version, alerts)
+        def publish_alerts(self, day, version, alerts, warning):
+            self.latest_alerts = (day, time.monotonic(), version, alerts, warning)
 
 
         def update_snapshot(self):
@@ -1777,12 +1993,28 @@ def serve(market, args, journal=None):
                         data["available"] = True
                 except (JournalError, ValueError, TypeError, KeyError):
                     data["journal"] = "MySQL read failed"
+            if now.weekday() < 5 and (now.hour, now.minute) >= (15, 30) and (folder/"sessions.csv").exists():
+                try:
+                    if getattr(self, "test_day", None) != now.date():
+                        from ten_test import report
+                        results = report(folder, journal)
+                        counts = [sum(t["result"] == r for t in results)
+                                  for r in ("SL", "TARGET", "TIME", "UNKNOWN")]
+                        self.test_summary = (f"After-close test {len(results)}/10 | SL {counts[0]} | "
+                                             f"TR {counts[1]} | Time {counts[2]} | Unknown {counts[3]}")
+                        self.test_day = now.date()
+                    data["total"] += " | " + self.test_summary
+                except (OSError, ValueError, KeyError, TypeError, JournalError):
+                    data["total"] += " | After-close test unavailable"
             data["live_quotes"] = dict(
                 upstox=market.flow.status if market.flow else "Inactive",
                 kite=market.flow.kite.status if market.flow else "Inactive",
                 contracts=market.flow.sources if market.flow else {})
             data["power"] = self.power_status
+            data["rest_usage"] = market.budget.usage()
             sound.update(data["day"], data["alerts"])
+            if data.get("feed") == "paper" and data.get("signals_ready"):
+                whatsapp.update(data["alerts"])
             data["sound"] = sound.status()
             page = render_page(data, args.fees, args.slip).encode()
             return {"seeds": display_seeds, "/": (page, gzip.compress(page, compresslevel=1)),
@@ -1829,7 +2061,7 @@ def serve(market, args, journal=None):
                 return
             if self.path.startswith("/api/chain-chart/"):
                 try:
-                    client = Market(DEFAULT_TOKEN)
+                    client = Market(DEFAULT_TOKEN, market.budget)
                     client.reload_credentials()
                     result = chain_chart(self.path.removeprefix("/api/chain-chart/"), client)
                 except (ValueError, KeyError, TypeError, IndexError, OSError, HTTPException, DataError):
@@ -1838,10 +2070,14 @@ def serve(market, args, journal=None):
                 return
             if self.path.startswith("/api/strike/"):
                 try:
-                    rows = strike_chart(self.path.removeprefix("/api/strike/"))
+                    rows = strike_chart(self.path.removeprefix("/api/strike/"), market.budget)
                 except (ValueError, KeyError, TypeError, IndexError, OSError, HTTPException, DataError):
                     rows = []
-                self.send_body(json.dumps({"rows": rows or []}).encode(), "application/json")
+                result = {"rows": rows or []}
+                if rows:
+                    day = date.fromisoformat(self.path.split("/")[3])
+                    result["patterns"] = chart_patterns(rows, day)
+                self.send_body(json.dumps(result).encode(), "application/json")
                 return
             if self.path in ("/demo/watch.wav", "/demo/entry.wav", "/demo/exit.wav"):
                 self.send_body(preview_wav(Path(self.path).stem), "audio/wav")
@@ -1873,6 +2109,8 @@ def serve(market, args, journal=None):
                 if (latest and latest[0] == now.date() and time.monotonic()-latest[1] < 15
                         and SESSION_OPEN <= (now.hour, now.minute) < (15, 30)):
                     result = dict(alert_version=latest[2], alerts=latest[3])
+                    if latest[4]:
+                        result["signal_status"] = latest[4]
                 self.send_body(json.dumps(result).encode(), "application/json")
                 return
             if self.path not in ("/", "/api/dashboard"):

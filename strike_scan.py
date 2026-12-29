@@ -2,37 +2,34 @@
 import json
 import math
 import time
-from datetime import timedelta
+import threading
+from datetime import datetime, timedelta
 
-from live_quotes import apply_quotes, choose, fresh
+from live_quotes import apply_quotes, await_quote_clock, choose, fresh
 from paper_history import save_json
 from market_flow import imbalance
-from nifty import MAX_PURCHASE
+from nifty import IST, MAX_PURCHASE
 from signal_strategies import RISK_PLAN
 
 MINUTE = timedelta(minutes=1)
 
 
-def await_quote_clock(ms, bucket, quotes):
-    """Wait for small broker clock leads, never accept a future or later-minute quote."""
-    ahead = [stamp for q in quotes if q for stamp in (q.get("ms", 0), q.get("traded", 0))
-             if ms < stamp <= ms+500 and stamp//60000 == bucket]
-    if not ahead:
-        return ms
-    delay = max(ahead) - int(time.time()*1000)
-    if 0 < delay <= 500:
-        time.sleep((delay+1)/1000)
-    return int(time.time()*1000)
-
-
-def adjacent_strikes(contracts, spot):
+def nearby_strikes(contracts, spot):
     """Use the full expiry ladder before filtering by liquidity or affordability."""
     ladder = sorted({float(c["strike_price"]) for c in contracts})
     if not ladder or not math.isfinite(spot) or spot <= 0:
-        return {}
+        return []
     atm = min(range(len(ladder)), key=lambda i: abs(ladder[i]-spot))
-    return {side: ladder[i] for side, i in (("CE", atm-1), ("PE", atm+1))
-            if 0 <= i < len(ladder)}
+    return ladder[max(0, atm-1):atm+2]
+
+
+def adjacent_strikes(contracts, spot):
+    nearby = nearby_strikes(contracts, spot)
+    if not nearby:
+        return {}
+    atm = min(nearby, key=lambda strike: abs(strike-spot))
+    return {side: strike for side, strike in (("CE", nearby[0]), ("PE", nearby[-1]))
+            if strike != atm}
 
 
 def price_issue(data, lot, fees, slip, budget):
@@ -69,7 +66,9 @@ def eligible_quotes(rows, contracts, fees, slip, budget):
 
 
 class StrikeScan:
-    def __init__(self, folder, market, day, *, require_verified=False):
+    def __init__(self, folder, market, day, *, require_verified=False, expanded=False):
+        self.expanded = expanded
+        self.ladders = {}
         self.require_verified = require_verified
         self.folder = folder / "chain"
         self.market = market
@@ -123,10 +122,15 @@ class StrikeScan:
                             spot = tick[1][3]
                     if spot is not None:
                         adjacent = adjacent_strikes(contracts, spot)
-                        wanted = [keys[k,s] for s,k in adjacent.items() if (k,s) in keys]
+                        if self.expanded:
+                            wanted = [keys[k,s] for k in nearby_strikes(contracts, spot)
+                                      for s in ("CE", "PE") if (k,s) in keys]
+                        else:
+                            wanted = [keys[k,s] for s,k in adjacent.items() if (k,s) in keys]
                     else:
                         wanted = [item[2] for group in picks.values() for item in group]
                     backup = feed.kite.snapshot()
+                    captured = ms
                     ms = await_quote_clock(ms, bucket, (
                         q for k in wanted for q in (stream.get(k, {}).get("quote"),
                                                     backup.get(k), rest.get(k))))
@@ -136,6 +140,9 @@ class StrikeScan:
                                and not fresh(backup.get(k), ms) and not fresh(rest.get(k), ms)]
                     conflicts = [k for k in wanted if choose(stream.get(k, {}).get("quote"),
                                  backup.get(k), rest.get(k), ms)[0] == "disagreement"]
+                    # Re-reading a matured quote can replace it with a new future tick.
+                    if not missing and not conflicts and (spot is not None or ms > captured):
+                        break
                     if attempt == 2:
                         break
                     if attempt and (missing or conflicts) and ms % 60000 < 59750:
@@ -160,7 +167,8 @@ class StrikeScan:
                     return {"CE": [], "PE": []}
                 if spot is not None:
                     present = {float(row["strike_price"]) for row in rows}
-                    rows.extend({"strike_price": k} for k in adjacent.values() if k not in present)
+                    strikes = nearby_strikes(contracts, spot) if self.expanded else adjacent.values()
+                    rows.extend({"strike_price": k} for k in strikes if k not in present)
                 feed.sources[name] = apply_quotes(rows, keys, stream, backup, rest, ms)
                 picks = eligible_quotes(rows, contracts, fees, slip, MAX_PURCHASE)
             # Never leak updates from a later minute into a completed signal.
@@ -170,8 +178,12 @@ class StrikeScan:
                 save_json(checkpoint, feed.checkpoint(keys.values()))
         if spot is not None:
             self.allowed[name] = adjacent_strikes(contracts, spot)
-            picks = {side: [q for q in group if q[0] == self.allowed[name].get(side)]
-                     for side, group in picks.items()}
+            if self.expanded:
+                self.ladders[name] = nearby_strikes(contracts, spot)
+                picks = {side: [q for q in group if q[0] in self.ladders[name]] for side, group in picks.items()}
+            else:
+                picks = {side: [q for q in group if q[0] == self.allowed[name].get(side)]
+                         for side, group in picks.items()}
         self.metrics[name] = {}
         # Compare every premium against the sampled highs of five prior
         # minutes. These watch markers are separate from candle confirmation.
@@ -220,6 +232,16 @@ class StrikeScan:
             for side, field in (("CE", "call_options"), ("PE", "put_options")):
                 if picks[side]:
                     continue
+                if self.expanded:
+                    reasons = []
+                    for strike in self.ladders[name]:
+                        key = keys.get((strike, side))
+                        if key:
+                            data = (by_strike.get(strike, {}).get(field) or {}).get("market_data") or {}
+                            issue = price_issue(data, lots[key], fees, slip, MAX_PURCHASE)
+                            reasons.append(f"{strike:,.0f}: {issue}")
+                    rejected[side] = " / ".join(reasons) or "no nearby contract"
+                    continue
                 strike = self.allowed[name].get(side)
                 key = keys.get((strike, side))
                 if not key:
@@ -232,6 +254,9 @@ class StrikeScan:
             self.rejections[name, self.latest[name]] = rejected
             snapshot.update(spot=spot, adjacent_strikes=self.allowed[name], exit_policy="dynamic-v1",
                             risk_plan=RISK_PLAN, rejected=rejected)
+            if self.expanded:
+                snapshot["ladder"] = self.ladders[name]
+                snapshot["minute"] = self.latest[name].isoformat()
         save_json(path, snapshot)
         return picks
 
@@ -251,6 +276,12 @@ class StrikeScan:
         ranked = [(abs(strike-price), ask-bid, strike) for strike, lot, _, bid, ask in picks
                   if (ask+slip)*lot + fees <= remaining]
         return min(ranked)[2] if ranked else None
+
+    def reported_open(self, identity, stamp, as_of):
+        feed = getattr(self.market, "flow", None)
+        if self.expanded and feed and identity in self.dynamic_keys:
+            return feed.reported_open(self.dynamic_keys[identity], stamp, as_of)
+        return None
 
     def tick_reader(self, identity, as_of):
         """Keep the first observed intrabar exit stable when later candles replace live ticks."""
@@ -279,6 +310,8 @@ class StrikeScan:
     def choices(self, name, stamp, side):
         expiry, opening, inputs = self.sources[name]
         path = self.path(name, stamp)
+        if self.expanded and not path.exists():
+            path = self.folder / "backup" / path.name
         if not path.exists():
             if self.require_verified or name in self.allowed:
                 self.rejections[name, stamp] = {s:"missing minute snapshot" for s in ("CE","PE")}
@@ -288,6 +321,9 @@ class StrikeScan:
             option = inputs[1 if side == "CE" else 2]
             return [(opening, option, inputs[3])]
         snapshot = json.loads(path.read_text(encoding="utf8"))
+        if self.expanded and "ladder" in snapshot and snapshot.get("minute") != stamp.isoformat():
+            self.rejections[name, stamp] = {side: "wrong snapshot minute"}
+            return []
         self.rejections[name, stamp] = snapshot.get("rejected", {})
         if not snapshot[side] and side not in self.rejections[name, stamp]:
             strike = snapshot.get("adjacent_strikes", {}).get(side)
@@ -299,7 +335,8 @@ class StrikeScan:
         picks = snapshot[side]
         if self.require_verified:
             adjacent = snapshot.get("adjacent_strikes", {}).get(side)
-            picks = [p for p in picks if p[0] == adjacent and
+            allowed = snapshot.get("ladder", [adjacent]) if self.expanded else [adjacent]
+            picks = [p for p in picks if p[0] in allowed and
                      snapshot.get("flow", {}).get(f"{p[0]:g}-{side}", {}).get("source")
                      in ("Upstox WS", "Kite WS", "Upstox REST")]
             if not picks:
@@ -322,3 +359,74 @@ class StrikeScan:
             self.loaded[name, side, strike] = option
             candidates.append((strike, option, lot))
         return candidates
+
+
+class MinuteRecorder:
+    """Keep verified same-minute depth available even during a REST outage."""
+
+    def __init__(self, feed, folder, fees, slip):
+        self.feed = feed
+        self.folder = folder / "chain" / "backup"
+        self.fees, self.slip = fees, slip
+        self.instruments = {}
+        self.lock = threading.Lock()
+        self.thread = None
+
+    def watch(self, name, index, expiry, contracts):
+        with self.lock:
+            self.instruments[name] = (index, expiry, contracts)
+            if not self.thread or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self.run, name="minute-depth", daemon=True)
+                self.thread.start()
+
+    def run(self):
+        while not self.feed.stop.wait(4):
+            now = datetime.now(IST)
+            if now.date() != self.feed.day or (now.hour, now.minute) >= (15,30):
+                return
+            if (now.hour, now.minute) < (9,15):
+                continue
+            with self.lock:
+                watched = self.instruments.copy()
+            for name, inputs in watched.items():
+                try:
+                    self.capture(name, *inputs, datetime.now(IST))
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    print(f"{name} backup sample skipped ({type(exc).__name__})", flush=True)
+
+    def capture(self, name, index, expiry, contracts, now):
+        minute = now.replace(second=0, microsecond=0)
+        bucket = int(minute.timestamp())//60
+        tick = self.feed.display()[0].get(index)
+        if not tick or tick[0]//60000 != bucket:
+            return
+        spot = tick[1][3]
+        ladder = nearby_strikes(contracts, spot)
+        selected = [c for c in contracts if float(c["strike_price"]) in ladder]
+        keys = {(float(c["strike_price"]),c["instrument_type"]):c["instrument_key"] for c in selected}
+        ms, stream = self.feed.snapshot(keys.values())
+        ms = await_quote_clock(ms, bucket, [{"ms": tick[0]}])
+        if ms//60000 != bucket or not 0 <= ms-tick[0] <= 5000:
+            return
+        rows = [{"strike_price": k} for k in ladder]
+        apply_quotes(rows, keys, stream, self.feed.kite.snapshot(), {}, ms)
+        flow = {}
+        for row in rows:
+            k = row["strike_price"]
+            for side, field in (("CE","call_options"), ("PE","put_options")):
+                data = row.get(field, {}).get("market_data", {})
+                source = data.get("source")
+                if source not in ("Upstox WS", "Kite WS") or data["ms"]//60000 != bucket:
+                    row.pop(field, None)
+                    continue
+                metrics = dict(stream.get(keys[k,side], {})) if source == "Upstox WS" else {}
+                metrics.pop("quote", None)
+                metrics.update(source=source, quote_ms=data["ms"])
+                flow[f"{k:g}-{side}"] = metrics
+        picks = eligible_quotes(rows, selected, self.fees, self.slip, MAX_PURCHASE)
+        if not any(picks.values()):
+            return
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / f"{name}-{expiry}-{minute:%H%M}.json"
+        save_json(path, dict(picks, minute=minute.isoformat(), spot=spot, ladder=ladder,
+                             flow=flow, exit_policy="dynamic-v1", risk_plan=RISK_PLAN))

@@ -33,7 +33,7 @@ p,.muted,footer,.mini,.facts{color:var(--muted);font-size:13px}
 .metrics .risk{background:#fff1f2}.risk b,.loss{color:var(--red)}.metrics .reward{background:#e9f8f3}.reward b,.profit{color:var(--green)}
 .metrics .entry{background:#edf3ff}.entry b{color:#234ebc}
 .caption{margin-top:10px;font-size:13px;font-weight:600}.caption b{font-size:14px}
-.chart{background:repeating-linear-gradient(0deg,transparent 0 39px,#edf1f7 39px 40px);margin:5px 0}
+.chart{background:white;margin:5px 0}
 .chart svg{display:block;width:100%;max-height:clamp(180px,32vh,260px);font-size:17px}
 .facts{gap:5px 12px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line);font-size:12px}
 .facts b{color:var(--ink)}.status{background:#f3f6fb;border-radius:6px;padding:6px 9px;font-size:12px}
@@ -215,6 +215,11 @@ body{background:#eef3fb;font-family:"Segoe UI Variable Text","Segoe UI",Arial,sa
 header{background:linear-gradient(110deg,#081b40,#163776 64%,#11365a);box-shadow:0 3px 12px #17397822}
 nav{padding-block:5px}
 .brand{white-space:nowrap;font-size:20px}
+#desk-trend{padding:4px 9px;border-radius:12px;font:600 12px/1.2 "Segoe UI",sans-serif;letter-spacing:0;background:#e2e8f0;color:#334155}
+#desk-trend[data-trend="Uptrend"]{background:#ccfbdf;color:#075b39}
+#desk-trend[data-trend="Downtrend"]{background:#ffe0e3;color:#a31532}
+#desk-trend[data-trend="Sideways"]{background:#fff1bf;color:#754700}
+@media(max-width:680px){nav{flex-wrap:wrap}}
 .brand svg{width:33px;height:33px}
 .info small{color:#d6faff;background:#104c69;border-color:#35708c;letter-spacing:.25px}
 .info small:first-child{color:#ffe8ac;background:#593e22;border-color:#986324}
@@ -286,7 +291,7 @@ article,.chain{background:linear-gradient(175deg,#f6faff,white 100px);box-shadow
 article h1,.chain summary{display:flex;align-items:center;gap:8px}
 article h1:before,.chain summary:before{content:"";width:4px;height:1em;border-radius:4px;background:linear-gradient(#356aff,#7534ec)}
 .chain summary:before{background:linear-gradient(#0bbfb3,#1861d2)}
-.chart-content{background:linear-gradient(180deg,transparent 40%,#ebf4ff88);border-radius:8px}
+.chart-content{background:white;border-radius:0}
 .chain-scroll .atm{background:linear-gradient(100deg,#1242c4,#4842db)}
 .chain-scroll .atm th{background:#172f9d}
 @media(prefers-reduced-motion:no-preference){
@@ -515,27 +520,38 @@ body:has(.scroll-test) .report-controls{display:none}
 .signal-grid .breakout-strike:hover,.signal-grid .breakout-strike:focus-visible{background:white;color:#1747ad}
 .chain [data-side],.chain [data-strike]{cursor:pointer}
 .chain .selected-contract,.chain [role=button]:focus-visible{outline:2px solid #58cbff;outline-offset:-2px}
-:is(#NIFTY,#SENSEX) .chart-content .strike-title{display:none}
+.chart-content .strike-title span{font-variant-numeric:tabular-nums}
 .terminal-plot .strike-title{gap:5px;flex-wrap:wrap}
 .terminal-plot .strike-title strong{margin-right:auto}
 .terminal-plot .strike-title button{padding:4px 9px;cursor:pointer}
 .terminal-plot .strike-title button[aria-pressed=true]{background:#1747ad;color:white}
 .terminal-plot .strike-title span{font-size:11px;color:#65718a}
-.terminal-plot{order:-1;min-width:0;border:1px solid #dbe4ef;border-radius:10px;margin:2px 0 10px;background:white;overflow:hidden}
+.terminal-plot{order:-1;min-width:0;border:1px solid #dbe4ef;border-radius:2px;margin:2px 0 10px;background:white;overflow:hidden}
 .terminal-plot .strike-title{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:#f5f8fc;font-size:13px;color:#254267}
 .terminal-plot button.close-chart{padding:0 8px;line-height:28px;font-size:21px;cursor:pointer}
 .terminal-plot .strike-body{padding:6px;font-size:13px}
 .terminal-plot:fullscreen{display:flex;flex-direction:column;border:0;border-radius:0}
 .terminal-plot:fullscreen .strike-body{flex:1;display:flex;flex-direction:column;min-height:0}
-.terminal-plot canvas{flex:1;width:100%;height:clamp(290px,45vh,460px);min-height:0;display:block;touch-action:none;cursor:crosshair}
+.terminal-plot canvas{flex:1;width:100%;height:clamp(300px,49vh,520px);min-height:0;display:block;touch-action:none;cursor:crosshair}
 .terminal-plot .strike-title{background:white;border-bottom:1px solid #e5e9ef}
+.terminal-plot .interval-bar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;border-bottom:1px solid #edf0f5}
+.terminal-plot .interval-bar select{width:108px;padding:6px;border:0;border-right:1px solid #e2e5ea;background:white;color:#20344d;font:13px "Segoe UI",sans-serif;cursor:pointer}
+.interval-bar select:hover,.interval-bar select:focus{background:#f4f6f8}
+.interval-bar optgroup{color:#798194;font-size:11px}
+.interval-bar option{color:#252b37;font:13px "Segoe UI",sans-serif}
+.interval-bar option:disabled{color:#969ca8}
+.terminal-plot .pattern-note{font:12px/1.6 system-ui;padding:3px 6px;background:#f6f8fb;color:#364862}
+.signal-grid tbody td .pattern-verdict{display:block;max-width:150px;white-space:normal;font:10px/1.35 system-ui;color:#536178}
+.signal-grid .pattern-verdict[data-match="1"]{color:#00765a;font-weight:600}
+.pattern-note[hidden]{display:none}
 .terminal-plot .readout{font:12px/1.7 system-ui;font-variant-numeric:tabular-nums;padding:2px 6px;color:#485269}
-.terminal-plot .chart-tools{background:white;flex-wrap:wrap;border-top:1px solid #edf0f5}
-.terminal-plot .chart-tools button[aria-pressed=true]{background:#e0f8f1;color:#007960}
+.terminal-plot .chart-tools{justify-content:flex-start;flex-wrap:wrap}
+.terminal-plot .chart-tools button[aria-pressed=true]{background:#edf3ff;color:#2053ce}
+.chart svg .axis{display:inline;font:13px Arial,sans-serif}
 .chart svg{touch-action:pan-y;user-select:none;cursor:grab}
 .chart svg.dragging{cursor:grabbing}
-.chart-tools{display:flex;align-items:center;justify-content:flex-end;gap:5px;padding:3px 5px;background:#f5f8fc;color:#526684;font:12px "Segoe UI",sans-serif}
-.chart-tools button{min-width:32px;min-height:30px;justify-content:center;padding:3px 8px;cursor:pointer}
+.chart-tools{display:flex;align-items:center;justify-content:flex-end;gap:5px;padding:3px 5px;background:white;border-top:1px solid #edf0f5;color:#526684;font:12px "Segoe UI",sans-serif}
+.chart-tools button{background:white;border:0;border-radius:3px;color:#213654;font:inherit;min-width:32px;min-height:30px;justify-content:center;padding:3px 8px;cursor:pointer}
 .chart-tools button:hover{background:#e4edff;color:#1747ad}
 .chart-tools output{min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
 .status-icons{display:flex;align-items:center;gap:5px}
@@ -568,7 +584,7 @@ body:has(.scroll-test) .report-controls{display:none}
 <rect x="5.5" y="15" width="5" height="8" rx="1.2" fill="#35f276"/>
 <rect x="13.5" y="11" width="5" height="9" rx="1.2" fill="#ff4747"/>
 <rect x="21.5" y="7" width="5" height="9" rx="1.2" fill="#35f276"/>
-</svg>Signal desk</div>
+</svg>Signal desk <span id="desk-trend" role="status">Waiting</span></div>
 <div class="info"><div class="status-icons">
 <span class="status-icon" tabindex="0" role="img" aria-labelledby="mode-label">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
@@ -620,7 +636,7 @@ body:has(.scroll-test) .report-controls{display:none}
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
 <strong id="alert-message" role="status" title="TR is the initial target price. Uncapped paper trades do not automatically exit at TR.">@ALERTS</strong>
 </div>
-<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong>
+<div class="trade-heading"><strong title="Eligible paper setups in the same minute are ranked by closed 1m, 5m and 15m patterns, then by strategy quality. Up to ten trades across both indices.">Paper signals &middot; NIFTY + SENSEX &middot; Max 10/day</strong>
 <div id="report-status" role="status" hidden></div>
 <a href="#all-trades" id="view-trades" class="trade-icon" aria-haspopup="dialog" aria-label="View all" title="View all">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/></svg></a>
@@ -646,7 +662,7 @@ body:has(.scroll-test) .report-controls{display:none}
 </div>
 
 <!-- panel -->
-<main id="@NAME" @HIDDEN>
+<main id="@NAME" @HIDDEN data-trend="@TREND">
 <article><details class="options" open><summary class="row"><h1>@NAME options</h1><span>Expiry @EXPIRY</span></summary>
 <div class="option-body">
 <div class="chart-content">@CHART</div>
@@ -805,6 +821,15 @@ if (miniPanel) {
         '<div id="mini-warning" role="status" hidden>MCX feed delayed or unavailable. Retrying…</div>');
     document.addEventListener('visibilitychange', () => { if (!document.hidden) updateMini(); });
 }
+function showTrend(panel) {
+    const badge = document.getElementById('desk-trend');
+    badge.hidden = panel.id === 'CRUDEOILM';
+    const trend = panel.dataset.trend || '';
+    const arrow = {Uptrend:'↗ ',Downtrend:'↘ ',Sideways:'↔ '};
+    badge.dataset.trend = trend;
+    setText(badge, trend ? arrow[trend]+trend : 'Waiting');
+    badge.title = panel.id + ' · Last 11 completed one-minute candles';
+}
 function selectIndex(id) {
     if (document.getElementById('strike-view') && selectedOption.panel.id!==id) closeStrike();
     document.querySelector('.desk').classList.toggle('mini-market', id === 'CRUDEOILM');
@@ -813,6 +838,7 @@ function selectIndex(id) {
         panel.hidden = panel.id !== id;
         if (!panel.hidden) {
             if (panel.pendingItem) renderIndexPanel(panel, panel.pendingItem);
+            showTrend(panel);
             centerStrike(panel.querySelector('.chain'));
         }
         button.setAttribute('aria-pressed', String(!panel.hidden));
@@ -942,7 +968,7 @@ function renderMainChart(node, source) {
     const payload = data.content.textContent;
     const caption = source.querySelector('.caption b')?.textContent || session;
     const name = node.closest('main').id;
-    const title = (name==='NIFTY'?'NIFTY 50':name)+' · 1m';
+    const title = (name==='NIFTY'?'NIFTY 50':name);
     if (!node.plot || node.session!==session) {
         node.plot?.destroy();
         node.session = session;
@@ -953,7 +979,8 @@ function renderMainChart(node, source) {
     }
     setText(node.querySelector('.strike-title span'),caption);
     if (node.candleData !== payload) {
-        node.plot.update(JSON.parse(payload));
+        const {rows,patterns} = JSON.parse(payload);
+        node.plot.update(rows,patterns);
         node.candleData = payload;
     }
     return true;
@@ -1040,7 +1067,7 @@ function openOption(panel,strike,side,trade=null) {
     else document.querySelector('.no-entries').after(strikeView);
     strikeView.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===side));
     const entry = trade && trade.side===side ? trade.time : '';
-    const title = name+' '+(trade ? trade.day : expiry)+' · '+Number(strike).toLocaleString('en-IN')+' '+side+' · 1m'
+    const title = name+' '+(trade ? trade.day : expiry)+' · '+Number(strike).toLocaleString('en-IN')+' '+side
         +(entry ? ' · Entry '+entry.slice(0,2)+':'+entry.slice(2)+' IST' : '');
     const url = trade ? '/api/strike/'+[trade.day,name,side,strike,trade.time].join('/')
                       : '/api/chain-chart/'+[name,side,strike,iso].join('/');
@@ -1049,11 +1076,41 @@ function openOption(panel,strike,side,trade=null) {
     strikeBody.textContent = 'Loading one-minute candles...';
     const controller = strikeRequest = new AbortController();
     const sample = document.querySelector('template[data-sample^="'+name+'/'+side+'/"]');
+    let history = [], sessionDay, latest, patterns;
+    function drawStrike() {
+        if (!history.length) return;
+        if (!strikePlot) strikePlot = createStrikePlot(strikeBody,title,entry,!!sample);
+        strikePlot.update(history,patterns);
+    }
+    function mergeTick() {
+        if (!latest || latest.day !== sessionDay || !history.length) return;
+        const {minute,bar} = latest;
+        const last = history.at(-1);
+        if (last[0] > minute) return;
+        const [open,high,low,close] = bar;
+        if (last[0] === minute) {
+            history[history.length-1] = [minute,last[1],Math.max(last[2],high),
+                Math.min(last[3],low),close,last[5]];
+        } else {
+            history.push([minute,open,high,low,close,null]);
+        }
+    }
+    if (!sample) selectedOption.onSnapshot = (item,day) => {
+        const bar = item.live?.option_bars?.[Number(strike)+':'+side];
+        if (!bar || item.expiry !== expiry || (trade && trade.day !== day)) {
+            latest = null;
+            return;
+        }
+        latest = {day,minute:item.live.minute,bar};
+        if (sessionDay !== day) return;
+        mergeTick();
+        drawStrike();
+    };
     async function refresh() {
         let rows = [], day;
         try {
             if (sample) {
-                rows = JSON.parse(sample.content.textContent);
+                ({rows,patterns} = JSON.parse(sample.content.textContent));
                 if (!trade) {
                     const cell = panel.querySelector('[data-strike="'+strike+'"]').parentElement.querySelector('[data-side="'+side+'"]');
                     const factor = Number(cell.dataset.price)/rows.at(-1)[4];
@@ -1062,18 +1119,20 @@ function openOption(panel,strike,side,trade=null) {
                 day = 'Demo';
             } else {
                 const response = await fetch(url,{signal:controller.signal,cache:'no-store'});
-                if (response.ok) ({rows,day}=await response.json());
+                if (response.ok) ({rows,day,patterns}=await response.json());
             }
         } catch { rows=[]; }
         if (controller.signal.aborted) return;
         if (rows.length) {
             heading.textContent = day ? title+' · '+day : title;
-            if (!strikePlot) strikePlot = createStrikePlot(strikeBody,title,entry,!!sample);
-            strikePlot.update(rows);
-        } else {
-            strikePlot?.destroy();
-            strikePlot = null;
+            sessionDay = day || trade?.day;
+            history = rows;
+            mergeTick();
+            drawStrike();
+        } else if (!strikePlot) {
             strikeBody.textContent = 'One-minute candles unavailable for this contract.';
+        } else {
+            heading.textContent = title+' · History refresh delayed';
         }
         // Refresh just after each minute closes, independent of when the chart opened.
         if (!sample && (!trade || trade.day===reportDate.max))
@@ -1413,6 +1472,9 @@ function applySnapshot(data) {
         const panel = document.getElementById(id);
         if (id === 'CRUDEOILM') continue;
         const item = data.indices[id];
+        panel.dataset.trend = item.trend || '';
+        if (!panel.hidden) showTrend(panel);
+        if (selectedOption?.panel === panel) selectedOption.onSnapshot?.(item,data.day);
         updatePrice(button.querySelector('strong'), item.price);
         if (panel.hidden) {
             // Keep only the latest snapshot. selectIndex renders it before the next paint.
@@ -1455,6 +1517,11 @@ async function poll() {
         if (overdue) interval = Math.min(interval, 5000);
     } catch {
         clock.setAttribute('data-paused', '');
+        const active = document.querySelector('main:not([hidden])');
+        if (active) {
+            active.dataset.trend = '';
+            showTrend(active);
+        }
         clock.textContent = 'Reconnecting · Last snapshot only';
         const indicator = document.getElementById('alert-message');
         if (performance.now() - lastAlertRead < 3000 && entryKey) return;

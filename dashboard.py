@@ -50,6 +50,19 @@ def chart(series, trade):
     def x(i):
         return 60 + i*690/max(1,len(bars)-1)
     svg = ['<svg viewBox="0 0 900 310" role="img" aria-label="Option candles with simulated buy and sell markers">']
+    label_y = []
+    for label, p, _ in levels:
+        changes = trade[label.lower() + '_changes']
+        label_y.append(y(changes[-1][1] if changes else p))
+    for n in range(6):
+        level = low + (high-low)*n/5
+        py = y(level)
+        svg.append(f'<path d="M20 {py}H775" stroke="#f1f2f4"/>')
+        if all(abs(py-pos) > 18 for pos in label_y):
+            svg.append(f'<text class="axis" x="782" y="{py+4}" fill="#535b72">{level:,.2f}</text>')
+    tick = max(3, math.ceil(len(bars)/9))
+    for i in range(0,len(bars),tick):
+        svg.append(f'<path d="M{x(i)} 40V265" stroke="#f1f2f4"/>')
     positions = {t: x(i) for i, (t, _) in enumerate(bars)}
     for label, p, color in levels:
         line = f'M20 {y(p)}'
@@ -58,9 +71,9 @@ def chart(series, trade):
         svg.append(f'<path d="{line}H775" fill="none" stroke="{color}" stroke-width="2" stroke-dasharray="5 5"/>'
                    f'<text class="axis" x="782" y="{y(p)+5}" fill="{color}">{label} {p:.2f}</text>')
     for i,(t,(o,h,l,c)) in enumerate(bars):
-        color = '#159781' if c>=o else '#d86865'
-        svg.append(f'<g stroke="{color}"><title>{t:%H:%M} O {o:.2f} H {h:.2f} L {l:.2f} C {c:.2f}</title><path d="M{x(i)} {y(h)}V{y(l)}"/><path d="M{x(i)} {y(o)}V{y(c)+.01}" stroke-width="13" stroke-linecap="butt"/></g>')
-        if i%3==0:
+        color = '#00b386' if c>=o else '#ff5630'
+        svg.append(f'<g stroke="{color}"><title>{t:%H:%M} O {o:.2f} H {h:.2f} L {l:.2f} C {c:.2f}</title><path d="M{x(i)} {y(h)}V{y(l)}"/><path d="M{x(i)} {y(o)}V{y(c) if c!=o else y(o)+1}" stroke-width="{max(1,min(18,440/len(bars)))}" stroke-linecap="butt"/></g>')
+        if i%tick==0:
             svg.append(f'<text x="{x(i)}" y="298" text-anchor="middle" fill="#627184">{t:%H:%M}</text>')
         for time,p,label,col,cy in [(a,entry,'BUY','#087c66',23),(b,trade['exit'],'SELL','#a23e51',278)]:
             if time == t:

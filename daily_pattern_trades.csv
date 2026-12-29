@@ -1,0 +1,16 @@
+day,mode,trades,wins,net_inr,opening_strike_fills_ist
+2026-12-21,Baseline,0,0,0,
+2026-12-21,rank,0,0,0,
+2026-12-21,require,0,0,0,
+2026-12-22,Baseline,3,0,-399.75,10:47 NIFTY CE -205.75  | 13:19 SENSEX CE -52.00  | 13:29 SENSEX CE -142.00 
+2026-12-22,rank,3,0,-399.75,10:47 NIFTY CE -205.75  | 13:19 SENSEX CE -52.00  | 13:29 SENSEX CE -142.00 1m Bullish Marubozu / Three White Soldiers
+2026-12-22,require,0,0,0,
+2026-12-23,Baseline,2,0,-791.75,10:39 NIFTY CE -612.00  | 10:48 NIFTY CE -179.75 
+2026-12-23,rank,2,0,-791.75,10:39 NIFTY CE -612.00 5m Bullish Engulfing | 10:48 NIFTY CE -179.75 1m Bullish Marubozu / Bullish Engulfing
+2026-12-23,require,2,0,-791.75,10:39 NIFTY CE -612.00 5m Bullish Engulfing | 10:48 NIFTY CE -179.75 1m Bullish Marubozu / Bullish Engulfing
+2026-12-24,Baseline,2,1,-362.75,11:24 NIFTY CE -365.00  | 13:19 NIFTY CE 2.25 
+2026-12-24,rank,2,1,-362.75,11:24 NIFTY CE -365.00 15m Bullish Marubozu / Bullish Engulfing | 13:19 NIFTY CE 2.25 
+2026-12-24,require,2,0,-557.75,11:24 NIFTY CE -365.00 15m Bullish Marubozu / Bullish Engulfing | 13:21 NIFTY CE -192.75 1m Bullish Engulfing
+2026-12-28,Baseline,5,5,4262.25,10:15 NIFTY CE 3518.75  | 11:41 NIFTY PE 21.75  | 11:59 NIFTY PE 119.25  | 13:06 NIFTY CE 600.25  | 14:55 NIFTY CE 2.25 
+2026-12-28,rank,5,5,4262.25,"10:15 NIFTY CE 3518.75  | 11:41 NIFTY PE 21.75  | 11:59 NIFTY PE 119.25 5m Bearish Harami | 13:06 NIFTY CE 600.25  | 14:55 NIFTY CE 2.25 1m Bullish Engulfing, 5m Bullish Engulfing"
+2026-12-28,require,2,2,121.5,"11:59 NIFTY PE 119.25 5m Bearish Harami | 14:55 NIFTY CE 2.25 1m Bullish Engulfing, 5m Bullish Engulfing"

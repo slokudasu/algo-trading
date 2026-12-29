@@ -103,3 +103,25 @@ def scan_windows(spot, start, windows, limit, day, active_from=None):
                     day.retest_notes[slot] = "Retest expired"
                     pending = None
     return signals, watches
+
+def recheck(signals, spot, start, minute, floor):
+    """One or two closes after an unfilled setup, within the same risk window."""
+    for prior in (minute-1, minute-2):
+        if prior < floor:
+            break
+        if prior not in signals:
+            continue
+        setup, blocked = signals[prior]
+        if blocked or setup.minute < floor:
+            return None
+        bars = [spot.get(start + j*MINUTE) for j in range(prior, minute+1)]
+        if not all(bars):
+            return None
+        sign = 1 if setup.side == "CE" else -1
+        if any(sign*(c-setup.level) <= 0 for _,_,_,c in bars):
+            return None
+        o,h,l,c = bars[-1]
+        if h > l and sign*(c-o) >= .5*(h-l) and sign*(c-bars[-2][3]) > 0:
+            return Setup(setup.side, setup.level, setup.period, "recheck", prior)
+        return None
+    return None
