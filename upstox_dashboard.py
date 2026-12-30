@@ -1857,6 +1857,7 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
               '<strong>Test sounds</strong>'
               '<button data-tone="watch">Watch trade</button>'
               '<button data-tone="entry">Entry trade</button>'
+              '<button data-tone="raised">Active SL raised</button>'
               '<button data-tone="danger">Exit warning</button>'
               '<button data-tone="exit">Close trade</button>'
               '<span role="status">Click to listen</span></div>')
@@ -2099,7 +2100,7 @@ def serve(market, args, journal=None):
             data["power"] = self.power_status
             # EMA candidates are informational until the paper entry is confirmed.
             sound.update(data["day"], [event for event in data["alerts"]
-                                       if event["kind"] in ("entry", "danger", "exit") and "key" in event])
+                                       if event["kind"] in ("entry", "raised", "danger", "exit") and "key" in event])
             data["sound"] = sound.status()
             page = render_page(data, args.fees, args.slip).encode()
             return {"seeds": display_seeds, "/": (page, gzip.compress(page, compresslevel=1)),
@@ -2168,7 +2169,7 @@ def serve(market, args, journal=None):
                     result = {"rows": []}
                 self.send_body(json.dumps(result).encode(), "application/json")
                 return
-            if self.path in ("/demo/watch.wav", "/demo/entry.wav", "/demo/danger.wav", "/demo/exit.wav"):
+            if self.path in ("/demo/watch.wav", "/demo/entry.wav", "/demo/raised.wav", "/demo/danger.wav", "/demo/exit.wav"):
                 self.send_body(preview_wav(Path(self.path).stem), "audio/wav")
                 return
             if self.path in ("/demo", "/demo/scroll"):

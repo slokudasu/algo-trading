@@ -131,6 +131,34 @@ class AlertTests(TestCase):
             self.assertEqual(live_alerts(sessions, self.start+10*MINUTE), [])
         self.assertEqual([c.args[0] for c in self.sound.play.call_args_list], ["danger"]*9)
 
+    def test_active_stop_double_beep_once_per_completed_raise(self):
+        from signal_alerts import alert_sequence
+        self.assertEqual([pause for pause, _ in alert_sequence("raised")], [0,.09])
+        t = dict(signal_no=1, entry_bar=self.start, side="PE", entry=157.55,
+                 stop=150.55, active_stop=153.95, target=None, dynamic_exit=True,
+                 ema=150, stop_changes=[(self.start+2*MINUTE,153.95)])
+        def refresh(minute):
+            events = live_alerts({"NIFTY":Session(trades=[t])},self.start+minute*MINUTE)
+            self.sound.update("today",events)
+        refresh(2)
+        self.sound.play.assert_not_called()
+        refresh(3)
+        refresh(3)
+        self.sound.play.assert_called_once_with("raised")
+        t.update(active_stop=155,alert_price=156)
+        t["stop_changes"].append((self.start+3*MINUTE,155))
+        refresh(4)
+        refresh(4)
+        self.assertEqual([c.args[0] for c in self.sound.play.call_args_list],
+                         ["raised","raised","danger"])
+        self.sound.seen.clear()
+        self.sound.play.reset_mock()
+        t.pop("alert_price")
+        refresh(5)
+        t["replay"] = True
+        refresh(4)
+        self.sound.play.assert_not_called()
+
     def test_pending_ema_exit_warns_once(self):
         trade = dict(signal_no=1, entry_bar=self.start, side="PE", entry=100,
                      stop=93, active_stop=103, target=None, pending_exit="index",

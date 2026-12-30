@@ -68,6 +68,15 @@ def live_alerts(sessions, now):
                 levels = f' | SL - {trade["stop"]:.2f}' + (' | Dynamic trail' if trade.get('dynamic_exit') else f' | TR - {trade["target"]:.2f}')
                 if trade.get("active_stop", trade["stop"]) > trade["stop"]:
                     levels += f' | Trailing SL {trade["active_stop"]:.2f}'
+            changes = trade.get("stop_changes")
+            if trade.get("dynamic_exit") and changes and not trade.get("replay"):
+                bar, raised = changes[-1]
+                previous = changes[-2][1] if len(changes)>1 else trade["stop"]
+                # A one-minute candle is stamped at its open. Its new SL starts at close.
+                if raised > previous and 60 <= (now-bar).total_seconds() < 120:
+                    events.append(dict(kind="raised",
+                        key=f"{stamp.isoformat()}-{name}-{side}-raised-{bar.isoformat()}",
+                        text=f"Active SL raised | {name} {side}{contract} | {previous:.2f} to {raised:.2f}"))
             warning = exit_warning(trade, now)
             if warning:
                 cause, message = warning
@@ -89,7 +98,7 @@ def live_alerts(sessions, now):
     return events
 
 
-PATTERNS = {"watch": (523,), "entry": (830, 830, 1320), "danger": (988, 740, 494),
+PATTERNS = {"raised": (1450, 1450), "watch": (523,), "entry": (830, 830, 1320), "danger": (988, 740, 494),
             "exit": (1175, 587, 1175, 587, 1175, 587),
             "test": (523, 659, 784)}
 
@@ -113,6 +122,10 @@ def bell(frequency, duration=1.2):
 
 
 def alert_sequence(kind):
+    if kind == "raised":
+        for pause, tone in zip((0, .09), PATTERNS[kind]):
+            yield pause, bell(tone, .16)
+        return
     if kind == "entry":
         # Repeat the complete confirmation with a pause between the two groups.
         for first_pause in (0, .4):
@@ -130,7 +143,7 @@ def alert_sequence(kind):
         yield pause, bell(tone)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=5)
 def preview_wav(kind):
     """Join the monitor's bells and pauses into a single browser clip."""
     out = io.BytesIO()
@@ -188,6 +201,8 @@ class SoundAlerts:
         if winsound is None:
             return
         kinds = {e["kind"] for e in fresh}
+        if "raised" in kinds:
+            self.play("raised")
         for kind in ("exit", "danger", "entry"):
             if kind in kinds:
                 self.play(kind)
