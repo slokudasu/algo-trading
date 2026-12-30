@@ -1,0 +1,4 @@
+﻿Date,Strategy,Index,Strike,Side,Lot,Cross IST,Confirmation IST,Entry IST,Buy,Initial SL,Target,Premium support,5m bias,Exit bar IST,Sell,Exit reason,Net INR
+2026-12-30,B + C | Next candle break + Retest rejection,NIFTY,25350,PE,65,10:56,10:57,10:58,128.25,121.25,139.70,No,opposed,10:58,125.50,reversal,-218.75
+2026-12-30,B + C | Next candle break + Retest rejection,SENSEX,82500,CE,20,10:57,10:58,10:59,281.80,258.85,318.85,No,aligned,11:01,258.80,stop,-500.00
+2026-12-30,B - Next candle break,NIFTY,25400,PE,65,11:00,11:01,11:02,157.55,150.55,169.00,Yes,opposed,11:07,168.95,target,701.00

@@ -335,7 +335,7 @@ details.chain summary:after,details.chain .nearest{color:#adb0b8}
 .chain .chain-scroll table tr.spot-line td{padding:0;text-align:center;background:linear-gradient(#eee,#eee) center/100% 2px no-repeat}
 .chain .spot-line span{display:inline-block;border-radius:20px;padding:2px 16px;background:#f3f4f6;color:#111319;font:650 12px/1.4 system-ui;white-space:pre}
 nav,footer,.desk{width:calc(100% - 20px);margin-inline:auto}
-.desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,32%);column-gap:10px;align-items:start;grid-template-rows:auto auto 1fr}
+.desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,32%);column-gap:10px;align-items:start;grid-template-rows:max-content max-content 1fr}
 .desk .chart svg{max-height:none}
 .desk main{display:contents}
 .desk .bar,.desk .overview,.desk article{grid-column:1;min-width:0}
@@ -410,6 +410,12 @@ body:has(.scroll-test) .report-controls{display:none}
 #live-hits .signal-grid table{margin:0;border-collapse:separate;border-spacing:0}
 /* Rows arrive newest first. View all reuses the entire grid outside #live-hits. */
 #live-hits .signal-grid tbody tr:not(:first-child){display:none}
+#live-hits .hits{padding:0;margin-bottom:0;overflow:hidden}
+#live-hits .signal-list{margin:0;padding:0}
+#live-hits .signal-grid tbody tr:first-child td:nth-child(n){border-bottom:0}
+#live-hits [data-replay-grid] th{position:sticky;top:0;z-index:1;background:#edf3ff}
+#live-hits .hits:has([data-replay-grid]) .hit-notice{order:-2;color:#204074;font-weight:650;margin:6px}
+.replay-levels{display:flex;gap:12px;flex-wrap:wrap;padding:6px;font-weight:650;background:#f5f8fc}
 #live-hits .signal-grid tr>*:nth-child(n){padding:3px 2px;font-size:13px;line-height:1.2}
 #live-hits .signal-grid thead tr>th:nth-child(n){
     font-size:14px;font-weight:700;line-height:1.2;padding:6px 3px;
@@ -593,6 +599,7 @@ body:has(.scroll-test) .report-controls{display:none}
 .ema-swatch input::-webkit-color-swatch-wrapper{padding:0}
 .ema-swatch input::-webkit-color-swatch{border:0;border-radius:2px}
 .ema-swatch i{width:27px;pointer-events:none}
+@EMA_STYLE
 </style></head>
 <body data-live>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true">
@@ -700,8 +707,8 @@ body:has(.scroll-test) .report-controls{display:none}
 <!-- panel -->
 </div>
 <footer><details><summary>Risk limits · @CAPITAL · ₹@BUDGET daily loss budget</summary>
-<p>The scanner follows the opening ATM strike and two listed strikes on either side for each index. The last completed 5-minute and 1-minute index closes must agree above EMA 200 for CE or below for PE. The option must close above its 1-minute EMA after crossing from below, then touch it and close above on the first retest within ten candles. The opposite premium must be below its falling EMA at the same strike. The next candle must break the retest high by one tick.</p>
-<p>Paper fills use the trigger or a higher opening price plus slippage. Confirmation arrives after the candle closes. One open lot across both indices, up to ten entries between 09:31 and 15:19 IST. Planned loss up to INR 500 and target INR 700 after estimated costs. The premium EMA raises the stop on subsequent candles. Exit on a stop, target, close at or below EMA, or ten candles. Gaps can increase losses. Charges INR @FEES round trip and slippage INR @SLIP per unit per fill. No broker orders.</p></details>
+<p>Both strategies start with a fresh one-minute index close across EMA 200. B requires the next bar to break the high for CE or low for PE and close on the new side. C tests the first EMA touch and rejection within three bars. Each crossover can trigger only once per strategy. A fresh crossover after exit is required for re-entry.</p>
+<p>B and C require the chosen premium to close above its EMA 200 and the opposite premium at the same strike to close below its EMA 200 on the confirmation candle. If no affordable strike qualifies in the opening ATM band, the setup expires. Five-minute direction is shown for context. Paper fills use the next open after confirmation plus slippage. One open lot across both indices, with confirmed entries between 09:31 and 15:19 IST. No daily entry quota or trade count cap. Planned loss up to INR 500. No fixed target. When both the last completed one-minute and five-minute option candles close above their opens, the next stop can rise to one tick below the average of their opens, rounded down. The stop never falls. Exit on the active stop, the next open after an adverse index or premium EMA close, or session close. Gaps can increase losses. Charges INR @FEES round trip and slippage INR @SLIP per unit per fill. No broker orders.</p></details>
 Experimental paper trades · Win probability unknown · Checks for confirmed alerts every second while visible. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
 <script>
 // Use the exchange clock even when the viewer is outside India.
@@ -899,10 +906,49 @@ function enableCharts(root, saved = new Map()) {
         tools.title = 'Drag to scroll · Wheel or pinch to zoom · Double-click to reset';
         const label = document.createElement('output');
         const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
+        const candles = [...plot.querySelectorAll('[data-wick]')].map(node=>{
+            const [x,high,low] = node.dataset.wick.split(',').map(Number);
+            node.querySelector('path').setAttribute('vector-effect','non-scaling-stroke');
+            return {node,x,high,low};
+        });
+        const levels = [...plot.querySelectorAll('.trade-level')];
+        const prices = [...svg.querySelectorAll('text.axis')].map(node=>[node,+node.getAttribute('y')-5]);
+        const trades = [...plot.querySelectorAll('.trade-marker')].map(node=>{
+            const dot = node.querySelector('circle');
+            return {dot,stem:node.querySelector('path'),x:+dot.getAttribute('cx'),
+                    y:+dot.getAttribute('cy'),labelY:+node.querySelector('text').getAttribute('y')};
+        });
+        function fitCandles(z,shift) {
+            if (!candles.length) return;
+            const visible = candles.filter(c=>c.x*z+shift>=left && c.x*z+shift<=left+width);
+            const top = z===1 ? 60 : Math.min(...visible.map(c=>c.high));
+            const bottom = z===1 ? 255 : Math.max(...visible.map(c=>c.low));
+            const scale = bottom>top ? 195/(bottom-top) : 1;
+            const dy = bottom>top ? 60-top*scale : 0;
+            const transform = 'translate(0 '+dy+') scale(1 '+scale+')';
+            for (const c of candles) c.node.setAttribute('transform',transform);
+            for (const level of levels) {
+                level.setAttribute('transform',transform);
+                level.setAttribute('vector-effect','non-scaling-stroke');
+                level.style.clipPath = 'inset('+((42-dy)/scale)+'px 0 '+(310-(264-dy)/scale)+'px 0)';
+            }
+            for (const [node,y] of prices) {
+                const pos = y*scale+dy;
+                node.setAttribute('y',pos+5);
+                node.style.display = pos<42 || pos>264 ? 'none' : '';
+            }
+            for (const {dot,stem,x,y,labelY} of trades) {
+                const pos = y*scale+dy;
+                dot.setAttribute('cy',pos);
+                stem.setAttribute('d','M'+x+' '+labelY+'V'+pos);
+                stem.setAttribute('vector-effect','non-scaling-stroke');
+            }
+        }
         function draw(z,offset) {
             state.zoom = z;
             state.offset = clamp(offset,0,z-1);
             const shift = left*(1-z)-width*state.offset;
+            fitCandles(z,shift);
             plot.setAttribute('transform','translate('+shift+' 0) scale('+z+' 1)');
             for (const el of markers) {
                 const x = Number(el.getAttribute('x') || el.getAttribute('cx'));
@@ -1082,6 +1128,7 @@ function openOption(panel,strike,side,trade=null) {
     else document.querySelector('.no-entries').after(strikeView);
     strikeView.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===side));
     const entry = trade && trade.side===side ? trade.time : '';
+    const replay = entry && trade.replay;
     const title = name+' '+(trade ? trade.day : expiry)+' · '+Number(strike).toLocaleString('en-IN')+' '+side+' · 1m'
         +(entry ? ' · Entry '+entry.slice(0,2)+':'+entry.slice(2)+' IST' : '');
     const url = trade ? '/api/strike/'+[trade.day,name,side,strike,trade.time].join('/')
@@ -1111,12 +1158,16 @@ function openOption(panel,strike,side,trade=null) {
         if (rows.length) {
             if (!strikePlot) heading.textContent = day ? title+' · '+day : title;
             if (!strikePlot) strikePlot = createStrikePlot(strikeBody,title,entry,!!sample,{
-                name, session:trade?.day || (sample ? panel.querySelector('.chart-content').session : day),
+                name, replay, session:trade?.day || (sample ? panel.querySelector('.chart-content').session : day),
                 option:[side,strike,iso], historical:trade && trade.day!==reportDate.max
             });
             const chart = panel.querySelector('.chart-content');
             const marks = {};
-            if (!trade || trade.day===chart.session) {
+            if (replay) {
+                const bought = entry.slice(0,2)+':'+entry.slice(2);
+                marks[bought] = [['Buy',side,Number(strike)]];
+                (marks[replay.sold] ||= []).push(['Sell',side,Number(strike)]);
+            } else if (!trade || trade.day===chart.session) {
                 for (const [time,events] of Object.entries(JSON.parse(chart.markers || '{}'))) {
                     marks[time] = events.filter(([,kind,value])=>kind===side && value===Number(strike));
                 }
@@ -1129,7 +1180,7 @@ function openOption(panel,strike,side,trade=null) {
             strikeBody.textContent = 'One-minute candles unavailable for this contract.';
         }
         // Refresh just after each minute closes, independent of when the chart opened.
-        if (!sample && (!trade || trade.day===reportDate.max))
+        if (!sample && !replay && (!trade || trade.day===reportDate.max))
             strikeTimer = setTimeout(refresh,60000-((Date.now()-3000)%60000));
     }
     refresh();
@@ -1143,7 +1194,8 @@ liveHits.addEventListener('click',e=>{
     const button = e.target.closest('.breakout-strike');
     if (!button) return;
     const [day,name,side,strike,time] = button.dataset.trade.split('/');
-    openOption(document.getElementById(name),strike,side,{day,time,side});
+    const replay = button.dataset.replay ? JSON.parse(button.dataset.replay) : null;
+    openOption(document.getElementById(name),strike,side,{day,time,side,replay});
 });
 document.addEventListener('click',e=>{
     const cell = e.target.closest('.chain [data-strike],.chain [data-side]');
@@ -1211,6 +1263,9 @@ function renderAllTrades() {
     const notice = warning ? reportStatus.textContent : viewingLive ? lastLive : '';
     message.textContent = count+' total · '+closed.length+' closed · '+(count-closed.length)+
         ' open · Totals include closed trades only.'+(notice ? ' '+notice : '');
+    if (grid.hasAttribute('data-replay-grid')) {
+        message.textContent = count+' distinct replay trade'+(count===1?'':'s')+' | Totals include closed trades only. Select a strike to review.';
+    }
     const previous = allTable.firstElementChild;
     if (previous?.isEqualNode(grid)) return;
     const top = previous?.scrollTop || 0, left = previous?.scrollLeft || 0;
@@ -1234,7 +1289,8 @@ allTable.onclick = event=>{
     const button = event.target.closest('.breakout-strike');
     if (!button) return;
     allTrades.close();
-    liveHits.querySelector('[data-trade="'+button.dataset.trade+'"]')?.click();
+    [...liveHits.querySelectorAll('[data-trade]')].find(b=>
+        b.dataset.trade===button.dataset.trade && b.dataset.replay===button.dataset.replay)?.click();
 };
 function displayBreakdown(markup) {
     if (liveHits.lastMarkup === markup) return;

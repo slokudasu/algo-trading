@@ -20,6 +20,7 @@ import ssl
 import sys
 import time
 import ema_strategy
+import ema_comparison
 from whatsapp_alerts import WhatsAppAlerts
 import threading
 from functools import lru_cache
@@ -714,7 +715,7 @@ def render_signal(label, session, ce, pe):
         extra = f'<p>Premium plus fees ₹{result["exposure_inr"]:,.2f}</p>' if "exposure_inr" in result else ""
         return label + f'<h2>{side} {result["status"]}</h2>' + extra + tail
     entry = result["entry"]
-    risk, reward = result["stop_points"], result["target_points"]
+    risk, reward = result["stop_points"], result.get("target_points",0)
     trail, raised = trailing_display(result)
     target_note = f'From ₹{result["initial_target"]:.2f}' if result["target_changes"] else f'+{reward:g} pts'
     metrics = (f'<div class="metrics" data-setup="{len(session.trades)}" data-entry="{entry:.2f}" '
@@ -722,7 +723,8 @@ def render_signal(label, session, ce, pe):
                f'<div class="entry" aria-label="Simulated BUY {side}">Buy {side}<b>₹{entry:.2f}</b><span>{result["entry_bar"]:%H:%M}</span></div>'
                f'<div class="risk" aria-label="Initial SL ₹{result["stop"]:.2f}">Initial SL<b>₹{result["stop"]:.2f}</b><span>−{risk:g} pts</span></div>'
                f'<div class="trail">Trailing SL<b>{trail}</b><span>{raised}</span></div>'
-               f'<div class="reward" aria-label="Initial Target ₹{result["initial_target"]:.2f}, last target ₹{result["target"]:.2f}">Target<b>₹{result["target"]:.2f}</b><span>{target_note}</span></div>')
+               + ('<div class="reward">Target<b>Unlimited</b><span>Dynamic trail</span></div>' if result.get('dynamic_exit') else
+               f'<div class="reward" aria-label="Initial Target ₹{result["initial_target"]:.2f}, last target ₹{result["target"]:.2f}">Target<b>₹{result["target"]:.2f}</b><span>{target_note}</span></div>'))
     plot = ""
     if "exit" in result:
         reason = {"stop": "Stop", "trailing": "Trail", "target": "Target", "timeout": "Time",
@@ -740,7 +742,7 @@ def render_signal(label, session, ce, pe):
     measure = (f'EMA 200 <b>{result["ema"]:.2f}</b>' if "ema" in result
                else f'ATR (5) <b>{result["atr"]:.2f}</b>')
     facts = (f'<div class="facts">{gain}<span>{measure}</span>'
-             f'<span>Net reward/risk <b>{result["net_ratio"]:.2f}×</b></span>'
+             + ('' if result.get('dynamic_exit') else f'<span>Net reward/risk <b>{result["net_ratio"]:.2f}×</b></span>') +
              f'<span>Exposure <b>₹{result["exposure_inr"]:,.2f}</b></span>'
              f'<span>Planned risk <b>₹{result["planned_loss"]:,.2f}</b></span>'
              f'<span>Index P&amp;L <b>₹{session.net:+,.2f}</b></span></div>')
@@ -879,23 +881,33 @@ def signal_grid(sessions, strikes=None):
         pnl = f' data-pnl="{tone}"' if "net_inr" in trade else ""
         if trade.get("exit") is not None and "net_inr" in trade:
             pnl += f' data-net-paise="{round(amount * 100)}"'
-        levels = "".join(f"<td>{trade[k]:.2f}</td>" if k in trade else "<td>-</td>"
+        levels = "".join(f"<td>{trade[k]:.2f}</td>" if trade.get(k) is not None else "<td>Unlimited</td>" if trade.get("dynamic_exit") else "<td>-</td>"
                          for k in ("stop", "active_stop", "target"))
         strike = trade.get("strike", (strikes or {}).get(name))
         contract = f"{strike:,.0f}" if strike else "-"
         if strike and name in INDICES and trade["side"] in ("CE", "PE"):
             code = f'{when:%Y-%m-%d}/{name}/{trade["side"]}/{float(strike):g}/{when:%H%M}'
-            contract = (f'<button type="button" class="breakout-strike" data-trade="{code}" '
+            replay_attr = ""
+            if trade.get("replay"):
+                details = {k:trade[k] for k in ("entry","stop","active_stop","target","exit","reason","setup")}
+                details["sold"] = sold
+                details["changes"] = [[datetime.fromisoformat(t).strftime("%H:%M"),v] for t,v in trade["stop_changes"]]
+                replay_attr = 'data-replay="' + escape(json.dumps(details)) + '" '
+            contract = (f'<button type="button" class="breakout-strike" data-trade="{code}" {replay_attr}'
                         f'aria-label="Show {name} {contract} {trade["side"]} chart at {when:%H:%M}">'
                         f'{contract}</button>')
         state = {"target": "target", "stop": "stop", "trailing": "stop",
                  "timeout": "partial", "reversal": "partial"}.get(trade.get("reason"), "open")
         marker = f' class="trade-{state}"'
         setup = f'<br>{escape(trade["setup"])}' if "ema" in trade else ""
+        if trade.get("replay"):
+            outcome = {"stop":"SL", "trailing":"Trailing SL", "target":"TR", "reversal":"EMA reversal", "timeout":"Time"}
+            exit_price += f'<br>{outcome[trade["reason"]]}'
         rows.append(f'<tr{marker}><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
                     f'<td>{name} {trade["side"]}{setup}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
                     f'{levels}<td>{exit_price}</td><td>{sold}</td><td{pnl}>{net}</td></tr>')
-    return (f'<div class="signal-grid"><table><thead><tr>{SIGNAL_HEADING}'
+    replay_flag = ' data-replay-grid="true"' if trades[0][2].get("replay") else ""
+    return (f'<div class="signal-grid"{replay_flag}><table><thead><tr>{SIGNAL_HEADING}'
             '</tr></thead><tbody>' + "".join(reversed(rows)) + '</tbody></table></div>')
 
 
@@ -1272,7 +1284,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                         if clock < (15,30) and (monitor_flow := getattr(market, "flow", None)):
                             monitor_flow.subscribe(now.date(), instruments, {})
                         levels_text = " / ".join(f"{k:g}" for k,_ in sorted(band))
-                        labels[name] += f"<span>1m retest | 5m index EMA 200 | CE + PE {levels_text}</span>"
+                        labels[name] += f"<span>1m index crossover | Premium confirmation required | 5m trend | CE + PE {levels_text}</span>"
                         if len(band) < 5:
                             warnings.append(f"{name} {len(band)}/5 strikes available")
                     if filtered:
@@ -1348,6 +1360,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
 
     # Never rebuild the shared risk ledger from only one feed after an outage.
     sessions = {}
+    experiments = {}
     cutoff = now
     if trading_day and not errors and not idle:
         try:
@@ -1372,8 +1385,12 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                         if [x[0] for x in saved] != [x[0] for x in pairs]:
                             raise DataError("EMA strike band changed during replay.")
                         wings[name] = [(k,c,p,seed) for (k,c,p,_),(_,seed) in zip(pairs,saved)]
-                sessions = ema_strategy.simulate(inputs, strikes, ema_seeds, cutoff, fees, slip,
-                                                 "mtf", higher=higher, wings=wings)
+                experiments = {
+                    mode: ema_strategy.simulate(inputs, strikes, ema_seeds, cutoff, fees, slip,
+                                                mode, higher=higher, wings=wings)
+                    for mode in ema_strategy.INDEX_SETUPS
+                }
+                sessions = experiments["break_next"]
             else:
                 sessions = simulate_indices(inputs, fees, slip, as_of=cutoff, confirmed=confirmed, filtered=filtered,
                                             enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan,
@@ -1393,7 +1410,9 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
         count = sum(len(day.trades) for day in sessions.values())
         net = sum(day.net for day in sessions.values())
         losses = sum(day.losses for day in sessions.values())
-        total = f"Combined · {count}/{MAX_SETUPS} entry signals · Closed ₹{net:+,.2f} · Losses ₹{losses:,.2f}"
+        signals = (f"{count} confirmed " + ("entry" if count == 1 else "entries") if ema_only
+                   else f"{count}/{MAX_SETUPS} entry signals")
+        total = f"Combined · {signals} · Closed ₹{net:+,.2f} · Losses ₹{losses:,.2f}"
 
     if filtered:
         if scan and scan.sources:
@@ -1430,7 +1449,9 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     elif confirmed:
         total = "Experimental option confirmation | " + total
     # Publish before journal writes, charts and full-page rendering.
-    alerts = live_alerts(sessions, now) if feed == "paper" and cutoff == now else []
+    saved_bc = (ema_only and feed == "paper" and clock >= (15,30)
+                and any((ema_path/f"replay_BC_{kind}.json").exists() for kind in ("trailing","premium")))
+    alerts = live_alerts(sessions, now) if feed == "paper" and cutoff == now and not saved_bc else []
     if feed in ("sample", "demo"):
         # Show the latest simulated entry even when the sample has already exited.
         for name, session in sessions.items():
@@ -1441,7 +1462,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
             alerts.append(dict(kind="entry", index=name,
                                text=f'Test data | {trade["entry_bar"]:%H:%M} IST',
                                headline=f'{name} {trade["side"]} - {strike:,.0f} | Buy - {trade["entry"]:.2f}'
-                                        f' | SL - {trade["stop"]:.2f} | TR - {trade["target"]:.2f}'))
+                                        f' | SL - {trade["stop"]:.2f}' + (' | Dynamic trail' if trade.get('dynamic_exit') else f' | TR - {trade["target"]:.2f}')))
     alert_version = time.time_ns() // 1000
     if publish_alerts is not None:
         publish_alerts(now.date(), alert_version, alerts)
@@ -1449,7 +1470,7 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     if ema_only:
         total = " | ".join(["EMA 200", *warnings, total])
         storage = "EMA paper ledger"
-        if sessions and feed == "paper":
+        if sessions and feed == "paper" and not saved_bc:
             directory = ema_path
             try:
                 directory.mkdir(parents=True, exist_ok=True)
@@ -1585,14 +1606,23 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
         indices[name] = dict(price=prices.get(name, "\u2014"), expiry=expiries.get(name, "\u2014"),
                              chain=chains.get(name, '<tr><td colspan="3">Unavailable</td></tr>'),
                              signal=signal, chart=chart_html, markers=markers, ema_seed=seed_state, ema_day=str(chart_days.get(name)))
-    return dict(feed=feed, ema_only=ema_only, indices=indices, total=total, journal=storage, day=now.date().isoformat(),
+    hits = render_hits(sessions, None if scan else strikes)
+    if saved_bc:
+        hits = replay_hits(now.date())
+        total = "B primary | " + total + " | B and C replay below"
+    elif ema_only and feed == "paper" and clock >= (15,30) and not hits:
+        hits = replay_hits(now.date())
+        if hits:
+            total = "Original strategy: 0 entries | Showing replay" if sessions else "Showing saved replay"
+    return dict(feed=feed, ema_only=ema_only, indices=indices,
+                comparison=ema_comparison.comparison(experiments,now.date(),fees,slip), total=total, journal=storage, day=now.date().isoformat(),
                 time=now.strftime("%d %b %Y \u00b7 %H:%M:%S IST"),
                 targets=session_targets(sessions, now, ema_only),
                 windows=render_windows(sessions, now, bool(errors), idle, paced=paced, ema_only=ema_only),
                 alerts=alerts, alert_version=alert_version,
                 signal_time=cutoff.strftime("%d %b %Y \u00b7 %H:%M:%S IST") if sessions else "Unavailable",
                 signals_ready=bool(sessions) and cutoff == now,
-                available=bool(sessions), hits=render_hits(sessions, None if scan else strikes))
+                available=bool(sessions or hits), hits=hits)
 
 
 def snapshot(market, now, fees, slip, *, journal=None, feed="paper"):
@@ -1702,7 +1732,8 @@ def render_page(data, fees, slip):
                       .replace("@HIDDEN", "hidden").replace("@EXPIRY", "…").replace("@CHAIN", "")
                       .replace("@SIGNAL", "<p>Loading MCX quotes…</p>").replace("@CHART", ""))
     return ((before + "".join(panels) + after)
-            .replace("@STRATEGIES", "EMA 200 | 1m breakout + retest | 5m index | ATM +/- 2" if data.get("ema_only", True) else " \u00b7 ".join(escape(PROFILES[key]["label"]) for key in STRATEGIES))
+            .replace("@STRATEGIES", "EMA 200 | B next bar break | C retest | ATM +/- 2" if data.get("ema_only", True) else " \u00b7 ".join(escape(PROFILES[key]["label"]) for key in STRATEGIES))
+            .replace("@EMA_STYLE",ema_comparison.STYLE)
             .replace("@BUTTONS", "".join(buttons)).replace("@TOTAL", data["total"])
             .replace("@BREAKDOWN_HIDDEN", "" if data["hits"] else "hidden").replace("@TARGETS", data.get("targets", "")).replace("@WINDOWS", data["windows"]).replace("@HITS", data["hits"])
             .replace("@POWER_STATUS", data.get("power", ""))
@@ -1715,7 +1746,7 @@ def render_page(data, fees, slip):
             .replace("@CAPITAL", f"₹{PAPER_CAPITAL:,} capital · ₹{MAX_PURCHASE:,} purchase cap per trade"
                      if data.get("feed") in ("paper", "sample") else "₹10,000 demo capital")
             .replace("@BUDGET", f"{DAILY_LOSS_LIMIT:,}" if data.get("feed") in ("paper", "sample") else "2,000")
-            .replace("@RISK", (f"Planned risk INR {MIN_RISK} to {MAX_RISK}, initial net target INR {MIN_GAIN}–{MAX_GAIN} per trade, rounded to option ticks. No profit cap. Breakeven at INR 500 net, adaptive trailing at INR 700 net."
+            .replace("@RISK", ("EMA 200 target unlimited. Exit on stop, EMA reversal or session close." if data.get("ema_only") else f"Planned risk INR {MIN_RISK} to {MAX_RISK}, initial net target INR {MIN_GAIN}–{MAX_GAIN} per trade, rounded to option ticks. No profit cap. Breakeven at INR 500 net, adaptive trailing at INR 700 net."
                                if data.get("feed") in ("paper", "sample") else f"Demo risk limit {RISK_FRACTION:.1%}."))
             .replace("@FEES", f"{fees:.2f}").replace("@SLIP", f"{slip:.2f}"))
 
@@ -1757,7 +1788,10 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
             session[key], rising, falling = {}, {}, {}
             for i in range(SESSION_MINUTES):
                 t = start+i*MINUTE
-                level = base+direction*(3 if up else 10)*min(i, 32)
+                # Synthetic crosses followed by a next-bar break on alternating indices.
+                offset = (i-(19 if up else 33)) % 28
+                distance = -2 if offset in (10,27) and i<150 else 10 if offset==0 else 15 if offset==1 else 7
+                level = base + direction*distance if i else base
                 session[key][t] = (level, level+.2, level-.2, level)
                 close = 70+i*.12
                 touches = range(20 if up else 34, 152, 28)
@@ -1823,6 +1857,7 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
               '<strong>Test sounds</strong>'
               '<button data-tone="watch">Watch trade</button>'
               '<button data-tone="entry">Entry trade</button>'
+              '<button data-tone="danger">Exit warning</button>'
               '<button data-tone="exit">Close trade</button>'
               '<span role="status">Click to listen</span></div>')
     page = page.replace('<div class="trade-heading">', sounds + '<div class="trade-heading">')
@@ -1875,11 +1910,21 @@ def saved_report(journal, feed, day):
             f'<div class="bar">Saved breakdown · Closed ₹{net:+,.2f}</div>{breakdown}</body></html>')
 
 
+def replay_hits(day):
+    sessions = ema_comparison.saved_replay(paper_history.ROOT/"ema200"/day.isoformat())
+    if not sessions:
+        return ""
+    count = sum(len(s.trades) for s in sessions.values())
+    notice = f'Replay | {day} IST | {count} distinct replay trades. Select a strike to check SL and TR.'
+    return render_hits(sessions).replace('<p class="hit-notice"></p>',f'<p class="hit-notice">{notice}</p>')
+
+
 def daily_breakdown(journal, day):
     sessions, strikes = load_report(journal, "paper", day)
     html = render_hits(sessions, strikes)
     if not html:
-        return dict(title="", html="")
+        saved = replay_hits(day)
+        return dict(title=f"Paper replay for {day} IST" if saved else "", html=saved)
     net = sum(session.net for session in sessions.values())
     return dict(title=f"Saved paper signals for {day} IST | Closed INR {net:+,.2f} | Other panels remain live",
                 html=html)
@@ -2052,7 +2097,9 @@ def serve(market, args, journal=None):
                 kite=market.flow.kite.status if market.flow else "Inactive",
                 contracts=market.flow.sources if market.flow else {})
             data["power"] = self.power_status
-            sound.update(data["day"], data["alerts"])
+            # EMA candidates are informational until the paper entry is confirmed.
+            sound.update(data["day"], [event for event in data["alerts"]
+                                       if event["kind"] in ("entry", "danger", "exit") and "key" in event])
             data["sound"] = sound.status()
             page = render_page(data, args.fees, args.slip).encode()
             return {"seeds": display_seeds, "/": (page, gzip.compress(page, compresslevel=1)),
@@ -2121,7 +2168,7 @@ def serve(market, args, journal=None):
                     result = {"rows": []}
                 self.send_body(json.dumps(result).encode(), "application/json")
                 return
-            if self.path in ("/demo/watch.wav", "/demo/entry.wav", "/demo/exit.wav"):
+            if self.path in ("/demo/watch.wav", "/demo/entry.wav", "/demo/danger.wav", "/demo/exit.wav"):
                 self.send_body(preview_wav(Path(self.path).stem), "audio/wav")
                 return
             if self.path in ("/demo", "/demo/scroll"):

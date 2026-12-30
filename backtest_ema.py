@@ -3,12 +3,12 @@ import csv
 import json
 from datetime import datetime
 
-from ema_strategy import simulate
+from ema_strategy import simulate, EXPERIMENTS, INDEX_SETUPS
 from nifty import IST, read
 from paper_history import ROOT
 
 
-def replay(folder, mode):
+def replay(folder, mode, *, protected=True, dynamic=True, swing_trail=False):
     with (folder/'sessions.csv').open(encoding='utf8') as f:
         manifest = next(csv.DictReader(f))
     inputs, strikes = {}, {}
@@ -25,15 +25,15 @@ def replay(folder, mode):
     seeds = state.get('seeds', {n:[None]*3 for n in inputs})
     cutoff = datetime.fromisoformat(folder.name+'T15:30').replace(tzinfo=IST)
     wings = {}
-    if mode == 'mtf':
-        if not state.get('higher'):
+    if mode == 'mtf' or mode in EXPERIMENTS or mode in INDEX_SETUPS:
+        if not state.get('higher') and mode not in INDEX_SETUPS:
             raise ValueError('Replay requires archived five-minute EMA seeds')
-        for name, pairs in state['wings'].items():
+        for name, pairs in state.get('wings',{}).items():
             wings[name] = [(strike, read(folder/f'{name}-{strike:g}-CE.json'),
                             read(folder/f'{name}-{strike:g}-PE.json'), initial)
                            for strike, initial in pairs]
     return simulate(inputs, strikes, seeds, cutoff, float(manifest['fees']), float(manifest['slip']),
-                    mode, higher=state.get('higher'), wings=wings)
+                    mode, higher=state.get('higher'), wings=wings, protected=protected, dynamic=dynamic, swing_trail=swing_trail)
 
 
 if __name__ == '__main__':

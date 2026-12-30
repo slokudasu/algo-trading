@@ -1,0 +1,2 @@
+﻿Date,Strategy,Index,Strike,Side,Lot,Cross IST,Confirmation IST,Entry IST,Buy,Initial SL,Active SL,Target,Premium support,5m bias,Exit bar IST,Sell,Exit reason,Net INR
+2026-12-30,B - Next candle break,NIFTY,25400,PE,65,11:00,11:01,11:02,157.55,150.55,197.35,Unlimited,Yes,opposed,11:21,197.30,trailing,2543.75

@@ -131,6 +131,16 @@ class AlertTests(TestCase):
             self.assertEqual(live_alerts(sessions, self.start+10*MINUTE), [])
         self.assertEqual([c.args[0] for c in self.sound.play.call_args_list], ["danger"]*9)
 
+    def test_pending_ema_exit_warns_once(self):
+        trade = dict(signal_no=1, entry_bar=self.start, side="PE", entry=100,
+                     stop=93, active_stop=103, target=None, pending_exit="index",
+                     dynamic_exit=True, ema=95, alert_price=110)
+        events = live_alerts({"NIFTY": Session(trades=[trade])}, self.start+5*MINUTE)
+        self.assertIn("Index EMA reversal", events[0]["text"])
+        self.sound.update("today",events)
+        self.sound.update("today",events)
+        self.sound.play.assert_called_once_with("danger")
+
     def test_confirmed_entry_banner(self):
         trade = dict(entry_bar=self.start, entry=166.15, signal_no=3, side="CE",
                      strike=25300, stop=153.75, target=182.20)

@@ -18,6 +18,8 @@ def exit_warning(trade, now):
     remaining = trade.get("hold_seconds", 600) - elapsed
     if elapsed < 0:
         return
+    if trade.get("pending_exit"):
+        return "reversal", f'{trade["pending_exit"].capitalize()} EMA reversal | Paper exit pending'
     price = trade.get("alert_price")
     if price and "stop" in trade and "target" in trade:
         stop = trade.get("active_stop", trade["stop"])
@@ -25,7 +27,7 @@ def exit_warning(trade, now):
         # Use the original risk distance even after a trailing stop moves.
         if price <= stop + .2 * (trade["entry"] - trade["stop"]):
             return "stop", f"Near active stop {stop:.2f}"
-        if price >= target - .2 * (target - trade["entry"]):
+        if target is not None and price >= target - .2 * (target - trade["entry"]):
             return "target", f"Near target {target:.2f}"
     if 0 < remaining <= 30:
         return "timeout", "Timed exit within 30 seconds"
@@ -63,7 +65,7 @@ def live_alerts(sessions, now):
             contract = f' - {trade["strike"]:,.0f}' if "strike" in trade else ""
             levels = ""
             if "stop" in trade and "target" in trade:
-                levels = f' | SL - {trade["stop"]:.2f} | TR - {trade["target"]:.2f}'
+                levels = f' | SL - {trade["stop"]:.2f}' + (' | Dynamic trail' if trade.get('dynamic_exit') else f' | TR - {trade["target"]:.2f}')
                 if trade.get("active_stop", trade["stop"]) > trade["stop"]:
                     levels += f' | Trailing SL {trade["active_stop"]:.2f}'
             warning = exit_warning(trade, now)
@@ -75,7 +77,7 @@ def live_alerts(sessions, now):
             message = [f'PAPER ENTRY #{trade["signal_no"]} | {stamp:%d %b %Y %H:%M} IST',
                        f'{name}{contract} {side} | Entry INR {trade["entry"]:.2f}']
             if "stop" in trade and "target" in trade:
-                message.append(f'SL INR {trade.get("active_stop", trade["stop"]):.2f} | Target INR {trade["target"]:.2f}')
+                message.append(f'SL INR {trade.get("active_stop", trade["stop"]):.2f}' + (' | Dynamic trail' if trade.get('dynamic_exit') else f' | Target INR {trade["target"]:.2f}'))
             if trade.get("setup"):
                 message.append(f'Setup: {trade["setup"]}')
             if trade.get("pattern_support"):
@@ -128,7 +130,7 @@ def alert_sequence(kind):
         yield pause, bell(tone)
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def preview_wav(kind):
     """Join the monitor's bells and pauses into a single browser clip."""
     out = io.BytesIO()

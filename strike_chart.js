@@ -157,10 +157,11 @@ function groupCandles(history, current, date, interval) {
 }
 
 function createStrikePlot(host, title, entry, sample, context={}) {
-    const {name, session, option, historical} = context;
+    const {name, session, option, historical, replay} = context;
     const intervalKey = 'chart-interval:'+name+(option?':options':':index');
     let interval = candleIntervals[0];
     try { interval = candleIntervals.find(x=>x[0]===localStorage.getItem(intervalKey)) || interval; } catch {}
+    if (replay) interval = candleIntervals[0];
     let source, disposed = false;
     const history = new Map(), requests = new AbortController();
     const visible = ()=>emaVisible(settings,interval[1],interval[2]);
@@ -200,6 +201,24 @@ function createStrikePlot(host, title, entry, sample, context={}) {
     const historyNote = document.createElement('span');
     historyNote.setAttribute('role','status');
     header.append(picker,info,historyNote);
+    const levels = [];
+    if (replay) {
+        const legend = document.createElement('div');
+        legend.className = 'replay-levels';
+        legend.textContent = 'Replay | '+replay.setup;
+        for (const [label,field,color] of [['Buy','entry','#2255ad'],['SL','stop','#bc2941'],
+            ['Trailing SL','active_stop','#ad5700'],['TR','target','#08724d'],['Sell '+replay.sold,'exit','#633cac']]) {
+            if (replay[field]==null) continue;
+            if (field==='active_stop' && replay.stop===replay.active_stop) continue;
+            const item = document.createElement('span');
+            item.style.color=color;
+            item.textContent=label+' '+replay[field].toFixed(2);
+            legend.append(item);
+            if (field!=='exit' && field!=='active_stop') levels.push([replay[field],color]);
+        }
+        legend.append('Exit: '+replay.reason);
+        header.after(legend);
+    }
     const heading = host.parentElement.querySelector('.strike-title strong');
     canvas.setAttribute('aria-label',title);
     const up = '#00ad83', down = '#f45b43', ink = '#46526a';
@@ -237,9 +256,11 @@ function createStrikePlot(host, title, entry, sample, context={}) {
         if (showEma && settings.plot) plots.push([ema,emaColor,settings.lineStyle,'EMA']);
         if (showEma && settings.smoothed) plots.push([smoothing,smoothColor,settings.smoothStyle,'Smoothed MA']);
         const formatEma = value=>settings.precision==='' ? price(value) : value.toFixed(+settings.precision);
-        const visibleEma = plots.flatMap(([series])=>series.slice(first,end));
-        const low = Math.min(...bars.map(b=>b[3]),...visibleEma);
-        const high = Math.max(...bars.map(b=>b[2]),...visibleEma);
+        // Fit visible wicks. Distant EMA and trade levels must not flatten premiums.
+        const low = Math.min(...bars.map(b=>b[3]));
+        const high = Math.max(...bars.map(b=>b[2]));
+        const wick = clamp(step/14,1/ratio,2);
+        const body = Math.max(1/ratio,step*.74);
         const span = Math.max(.1,high-low), top = (high+low+span)/2;
         const scale = Math.max(1,bottom-volHeight-35)/span;
         const x = i => (i-start+.5)*step, y = p => 16+(top-p)*scale;
@@ -264,14 +285,16 @@ function createStrikePlot(host, title, entry, sample, context={}) {
         ctx.save();
         ctx.beginPath(); ctx.rect(0,0,width,h); ctx.clip();
         for (let i=first;i<end;i++) {
-            const [time,o,hi,lo,c,v] = rows[i], px = x(i), size = Math.max(1,step*.74);
+            const [time,o,hi,lo,c,v] = rows[i], px = x(i), size = body;
             const axis = time.includes(' ') ? time.slice(-5) : time.length===10 ? time.slice(5) : time;
             if (i%spacing===0 && px>16 && px<width-16) {
                 line(px,0,px,bottom,'#f2f4f7');
                 text(axis,px-15,bottom+13);
             }
             const color = c>=o ? up : down;
+            ctx.lineWidth = Math.min(wick,body);
             line(px,y(hi),px,y(lo),color);
+            ctx.lineWidth = 1;
             ctx.fillStyle = color;
             ctx.fillRect(px-size/2,y(Math.max(o,c)),size,Math.max(1,Math.abs(y(o)-y(c))));
             if (volHeight && v) {
@@ -290,6 +313,31 @@ function createStrikePlot(host, title, entry, sample, context={}) {
                 ctx.fillStyle = '#345eda';
                 ctx.beginPath(); ctx.moveTo(px,y(lo)+3); ctx.lineTo(px-5,y(lo)+11); ctx.lineTo(px+5,y(lo)+11); ctx.fill();
             }
+        }
+        ctx.beginPath();
+        ctx.rect(0,0,width,bottom-volHeight);
+        ctx.clip();
+        if (replay) {
+            ctx.save();
+            ctx.setLineDash([5,4]);
+            for (const [value,color] of levels) line(0,y(value),width,y(value),color);
+            if (interval[0]==='1m') {
+                const exitIndex = rows.findIndex(row=>row[0]===replay.sold);
+                const changes = replay.changes;
+                changes.forEach(([stamp,v],j)=>{
+                    const a = rows.findIndex(row=>row[0]===stamp);
+                    const b = changes[j+1] ? rows.findIndex(row=>row[0]===changes[j+1][0]) : exitIndex;
+                    if (a>=0 && b>a) line(x(a)+step/2,y(v),x(b)+step/2,y(v),'#ad5700');
+                });
+                ctx.setLineDash([]);
+                for (const [stamp,value,color] of [[entryTime,replay.entry,'#2255ad'],[replay.sold,replay.exit,'#633cac']]) {
+                    const i = rows.findIndex(row=>row[0]===stamp);
+                    if (i<0) continue;
+                    ctx.fillStyle = color;
+                    ctx.beginPath(); ctx.arc(x(i),y(value),4,0,2*Math.PI); ctx.fill();
+                }
+            }
+            ctx.restore();
         }
         for (const [series,stroke,style] of plots) {
             ctx.beginPath();
@@ -310,7 +358,7 @@ function createStrikePlot(host, title, entry, sample, context={}) {
         line(width,0,width,bottom,'#e7ebef');
         line(0,bottom,width,bottom,'#e7ebef');
         const last = rows.at(-1), color = last[4]>=last[1] ? up : down;
-        if (y(last[4])>=10 && y(last[4])<=bottom-10) {
+        if (y(last[4])>=10 && y(last[4])<=bottom-volHeight-10) {
             ctx.setLineDash([2,2]);
             line(0,y(last[4]),width,y(last[4]),color);
             ctx.setLineDash([]);
@@ -320,8 +368,9 @@ function createStrikePlot(host, title, entry, sample, context={}) {
             const used = [y(last[4])];
             for (const [series,stroke] of plots) {
                 const value = series[end-1], base = y(value);
+                if (base<0 || base>bottom-volHeight) continue;
                 const pos = [0,-20,20,-40,40].map(d=>base+d).find(p=>
-                    p>=10 && p<=bottom-10 && used.every(other=>Math.abs(other-p)>=20));
+                    p>=10 && p<=bottom-volHeight-10 && used.every(other=>Math.abs(other-p)>=20));
                 if (pos!==undefined) {
                     tag(formatEma(value),width,pos,74,stroke);
                     used.push(pos);
@@ -375,9 +424,10 @@ function createStrikePlot(host, title, entry, sample, context={}) {
         if (pointers.size) scheduleDraw();
         else draw();
     }
-    function zoom(factor,focus=.5) {
+    function zoom(factor,focus) {
         const n = clamp(count*factor,Math.min(6,rows.length),rows.length);
-        range(n,following ? rows.length-n : start+(count-n)*focus);
+        // Toolbar follows the latest bar. Wheel and pinch keep the focused bar in place.
+        range(n,following && focus===undefined ? rows.length-n : start+(count-n)*(focus ?? .5));
     }
     function control(label,description,action) {
         const button = document.createElement('button');
@@ -508,7 +558,14 @@ function createStrikePlot(host, title, entry, sample, context={}) {
         ({ema,smoothing} = sessionEma200(rows,initial));
         priorCount = initial?.[2] || 0;
         lastReadout = null;
-        if (!count && entry) {
+        if (!count && replay && code==='1m') {
+            const index = rows.findIndex(row=>row[0]===entryTime);
+            if (index>=0) {
+                following = false;
+                preferredCount = Math.max(Math.min(36,windowSize()), rows.findIndex(row=>row[0]===replay.sold)-index+18);
+                start = Math.max(0,index-12);
+            }
+        } else if (!count && entry) {
             const entryIndex = rows.findIndex(row=>row[0]===entryTime);
             if (entryIndex>=0) preferredCount = Math.max(preferredCount,rows.length-entryIndex+4);
         }
@@ -516,7 +573,7 @@ function createStrikePlot(host, title, entry, sample, context={}) {
         if (fullSession) reset();
         else if (following) range(preferredCount,rows.length-preferredCount,true);
         else {
-            const index = rows.findIndex(bar=>bar[0]>=anchor);
+            const index = !count && replay ? start : rows.findIndex(bar=>bar[0]>=anchor);
             range(preferredCount,index<0 ? start : index+start%1,true);
         }
     }

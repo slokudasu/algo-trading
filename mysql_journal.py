@@ -203,7 +203,7 @@ def write_signals(cur, rows):
         # MySQL JSON can normalize a binary float (48.449999999999996 -> 48.45).
         # Allow only arithmetic noise, far below one price tick.
         if (tuple(old[2:7]) != tuple(row[2:7]) or trade["entry_bar"] != prior["entry_bar"] or
-                any(not math.isclose(trade[k], prior[k], rel_tol=0, abs_tol=1e-9)
+                any((trade[k] is None) != (prior[k] is None) or trade[k] is not None and not math.isclose(trade[k], prior[k], rel_tol=0, abs_tol=1e-9)
                     for k in ("entry", "stop", "initial_target"))):
             raise JournalError("Signal identity changed during replay. Original entry retained.")
         if old[-1] > row[-1] or prior == trade or "exit" in prior:

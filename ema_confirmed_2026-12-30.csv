@@ -1,0 +1,4 @@
+﻿Date,Strategy,Index,Strike,Side,Lot,Signal bar IST,Entry IST,Buy,Initial SL,Target,5m bias,Exit bar IST,Sell,Exit reason,Net INR
+2026-12-30,Premium confirmation,NIFTY,25400,CE,65,10:47,10:48,170.80,163.80,182.25,aligned,10:48,163.75,stop,-498.25
+2026-12-30,Premium confirmation,NIFTY,25300,PE,65,11:10,11:11,135.55,128.55,147.00,aligned,11:13,128.50,stop,-498.25
+2026-12-30,Premium confirmation,SENSEX,82500,PE,20,11:50,11:51,350.35,327.40,387.40,aligned,11:53,387.35,target,700.00

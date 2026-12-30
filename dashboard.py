@@ -43,8 +43,10 @@ def chart(series, trade):
     bars = [(t, series[t]) for t in sorted(series) if a-10*MINUTE <= t <= b+3*MINUTE]
     entry = trade['entry']
     levels = [('Target', trade['initial_target'], '#087c66'), ('Stop', trade['stop'], '#bd4552')]
-    low = min(trade['exit'], levels[1][1], *(bar[2] for _, bar in bars))
-    high = max(trade['target'], *(bar[1] for _, bar in bars))
+    if trade.get('dynamic_exit'):
+        levels = levels[1:]
+    low = min(trade['exit'], trade['stop'], *(bar[2] for _, bar in bars))
+    high = max(trade['target'] or entry, trade.get('active_stop',entry), *(bar[1] for _, bar in bars))
     def y(p):
         return 255-195*(p-low)/(high-low)
     def x(i):
@@ -54,17 +56,17 @@ def chart(series, trade):
     for label, p, color in levels:
         line = f'M20 {y(p)}'
         for when, p in trade[label.lower() + '_changes']:
-            line += f'H{positions[when]}V{y(p)}'
-        svg.append(f'<path d="{line}H775" fill="none" stroke="{color}" stroke-width="2" stroke-dasharray="5 5"/>'
+            line += f'H{positions[when+MINUTE if trade.get('dynamic_exit') else when]}V{y(p)}'
+        svg.append(f'<path class="trade-level" d="{line}H775" fill="none" stroke="{color}" stroke-width="2" stroke-dasharray="5 5"/>'
                    f'<text class="axis" x="782" y="{y(p)+5}" fill="{color}">{label} {p:.2f}</text>')
     for i,(t,(o,h,l,c)) in enumerate(bars):
         color = '#159781' if c>=o else '#d86865'
-        svg.append(f'<g stroke="{color}"><title>{t:%H:%M} O {o:.2f} H {h:.2f} L {l:.2f} C {c:.2f}</title><path d="M{x(i)} {y(h)}V{y(l)}"/><path d="M{x(i)} {y(o)}V{y(c)+.01}" stroke-width="13" stroke-linecap="butt"/></g>')
-        if i%3==0:
+        svg.append(f'<g data-wick="{x(i)},{y(h)},{y(l)}" stroke="{color}"><title>{t:%H:%M} O {o:.2f} H {h:.2f} L {l:.2f} C {c:.2f}</title><path d="M{x(i)} {y(h)}V{y(l)}"/><path d="M{x(i)} {y(o)}V{y(c)+.01}" stroke-width="{min(13,480/len(bars))}" stroke-linecap="butt"/></g>')
+        if i%max(3,len(bars)//12)==0:
             svg.append(f'<text x="{x(i)}" y="298" text-anchor="middle" fill="#627184">{t:%H:%M}</text>')
         for time,p,label,col,cy in [(a,entry,'BUY','#087c66',23),(b,trade['exit'],'SELL','#a23e51',278)]:
             if time == t:
-                svg.append(f'<g fill="{col}"><path d="M{x(i)} {cy}V{y(p)}" stroke="{col}" stroke-dasharray="3 3"/><circle cx="{x(i)}" cy="{y(p)}" r="6" stroke="white"/><text x="{x(i)}" y="{cy}" text-anchor="middle" font-weight="bold">{label}</text></g>')
+                svg.append(f'<g class="trade-marker" fill="{col}"><path d="M{x(i)} {cy}V{y(p)}" stroke="{col}" stroke-dasharray="3 3"/><circle cx="{x(i)}" cy="{y(p)}" r="6" stroke="white"/><text x="{x(i)}" y="{cy}" text-anchor="middle" font-weight="bold">{label}</text></g>')
     return ''.join(svg) + '</svg>'
 
 
