@@ -49,6 +49,8 @@ def live_alerts(sessions, now):
                     reason = {"timeout": "Time exit", "reversal": "Momentum reversal",
                               "stop": "Stop hit", "target": "Target hit",
                               "trailing": "Trailing stop hit"}.get(trade.get("reason"), "Closed")
+                    if trade.get("reason") == "reversal" and "ema" in trade:
+                        reason = "EMA reversal"
                     if trade.get("session_close"):
                         reason = "Session close"
                     events.insert(0, dict(kind="exit",
@@ -70,8 +72,17 @@ def live_alerts(sessions, now):
                 events.insert(0, dict(kind="danger", key=f"{stamp.isoformat()}-{name}-{side}-{cause}",
                                       text=f"Exit warning | {name} {side}{contract} | {message}"))
             headline = f'{name} {side}{contract} | Buy - {trade["entry"]:.2f}{levels}'
-            events.append(dict(kind="entry", headline=headline, key=f"{stamp.isoformat()}-{name}-{side}-entry",
-                               fresh=0 <= (now-stamp).total_seconds() < 60,
+            message = [f'PAPER ENTRY #{trade["signal_no"]} | {stamp:%d %b %Y %H:%M} IST',
+                       f'{name}{contract} {side} | Entry INR {trade["entry"]:.2f}']
+            if "stop" in trade and "target" in trade:
+                message.append(f'SL INR {trade.get("active_stop", trade["stop"]):.2f} | Target INR {trade["target"]:.2f}')
+            if trade.get("setup"):
+                message.append(f'Setup: {trade["setup"]}')
+            if trade.get("pattern_support"):
+                message.append("Patterns: " + ", ".join(trade["pattern_support"]))
+            age = (now-stamp).total_seconds() - (60 if "ema" in trade else 0)
+            events.append(dict(kind="entry", headline=headline, whatsapp=" | ".join(message), key=f"{stamp.isoformat()}-{name}-{side}-entry",
+                               fresh=0 <= age < 60,
                                text=f'{headline} | Paper #{trade["signal_no"]} | {stamp:%H:%M} IST'))
     return events
 

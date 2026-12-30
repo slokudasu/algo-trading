@@ -97,7 +97,8 @@ class UpstoxTest(unittest.TestCase):
         self.assertIn('Initial SL<b>₹60.05</b>', sensex)
         self.assertIn('Trailing SL<b>—</b><span>Not raised', sensex)
         self.assertIn('Combined · 2/10', page)
-        self.assertEqual(page.count('<li class="filled">'), 2)
+        windows = page.split('id="monitor-windows"', 1)[1].split('</ol>', 1)[0]
+        self.assertEqual(windows.count('<li class="filled">'), 2)
         self.assertEqual(page.count('<b>SKIP</b>'), 8)
         self.assertEqual(page.count('<strong>1 signal</strong>'), 2)
         self.assertEqual(page.count('<strong>0 signals</strong>'), 8)

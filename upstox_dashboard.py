@@ -19,6 +19,8 @@ import os
 import ssl
 import sys
 import time
+import ema_strategy
+from whatsapp_alerts import WhatsAppAlerts
 import threading
 from functools import lru_cache
 import webbrowser
@@ -75,6 +77,8 @@ class Market:
         self._token = token
         self._quote_token = None
         self._denied = {}
+        self._ema_cache = {}
+        self._wing_cache = {}
         self._contracts = {}
         self._quotes = {}
         self.index_quotes = {}
@@ -118,6 +122,7 @@ class Market:
 
     def begin_snapshot(self, day):
         if day != self._cache_day:
+            self._wing_cache.clear()
             self._closed.clear()
             self.scan_history.clear()
             self.replay_cache.clear()
@@ -415,6 +420,46 @@ class Market:
                 put_options={"market_data": {"ltp": quotes[strike, "PE"].result()}})
                 for strike, _ in pairs]
 
+    def ema_seed(self, key, day, interval=1):
+        """Cache both EMA states through the previous session, excluding today's bars."""
+        now = time.monotonic()
+        cached = self._ema_cache.get((key, interval))
+        if cached and cached[0] == day and now < cached[1]:
+            return cached[2]
+        end, start = day-timedelta(days=1), day-timedelta(days=14)
+        path = f"/v3/historical-candle/{quote(key, safe='')}/minutes/{interval}/{end}/{start}"
+        seed = None
+        try:
+            bars = parse_candles(self._get(path)["candles"])
+            count = 0
+            for stamp in sorted(bars):
+                if not (start <= stamp.date() <= end and SESSION_OPEN <= (stamp.hour, stamp.minute) < (15, 30)):
+                    continue
+                close = bars[stamp][3]
+                if not count:
+                    ema = smooth = close
+                ema += (close-ema)*2/201
+                smooth += (ema-smooth)*2/201
+                count += 1
+            if count:
+                seed = [ema, smooth, count]
+        except (DataError, OSError, HTTPException, KeyError, ValueError, TypeError, IndexError):
+            pass  # Keep the chart available and retry missing history later.
+        self._ema_cache[key, interval] = (day, float("inf") if seed else now+60, seed)
+        return seed
+
+    def wing_candles(self, key, now):
+        # Reuse a completed prefix until the next bar is due. Retry delayed feeds.
+        minute = now.replace(second=0, microsecond=0)
+        end = min(minute, minute.replace(hour=15, minute=30))
+        cached = self._wing_cache.get(key)
+        if cached and cached[0] == end:
+            return cached[1]
+        bars = self.candles(key, now.date(), historical=now.date()!=datetime.now(IST).date())
+        if end-MINUTE in bars:
+            self._wing_cache[key] = end, bars
+        return bars
+
     def candles(self, key, day, historical=False):
         cache_key = (key, day, historical)
         if self._cache_day is not None and cache_key in self._bars:
@@ -518,15 +563,21 @@ def _completed_candles(candles, geometry):
     return _draw_candles(candles, geometry)
 
 
-def canvas_chart(bars):
+def canvas_chart(bars, seed=None, markers=None):
     """Send one set of candle data for the interactive main chart."""
     if not bars:
         return ""
     volume = getattr(bars, "volume", {})
-    rows = [[f"{t.hour:02}:{t.minute:02}", *bars[t], volume.get(t)] for t in sorted(bars)]
+    times = sorted(bars)
+    if any(SESSION_OPEN <= (t.hour,t.minute) < (15,30) for t in times) and (times[-1].hour,times[-1].minute) <= (15,30):
+        times = [t for t in times if SESSION_OPEN <= (t.hour,t.minute) < (15,30)]
+    rows = [[f"{t.hour:02}:{t.minute:02}", *bars[t], volume.get(t)] for t in times]
     payload = json.dumps(rows, separators=(",", ":"), allow_nan=False)
+    state = f' data-ema="{json.dumps(seed)}"' if seed else ""
+    if markers:
+        state += f" data-markers='{json.dumps(markers)}'"
     return ('<div role="img" aria-label="One-minute candles for the session">'
-            f'<template data-session="{min(bars).date()}">{payload}</template></div>')
+            f'<template data-session="{min(bars).date()}"{state}>{payload}</template></div>')
 
 
 def index_chart(bars):
@@ -581,6 +632,29 @@ def index_chart(bars):
     return (f'<svg viewBox="0 0 {width} {height}" role="img" '
             f'data-session="{times[0].date()}" data-times="{stamps}" '
             f'aria-label="One-minute candles for the session">{"".join(parts)}</svg>')
+
+
+def strike_band(contracts, atm):
+    pairs = {}
+    for contract in contracts:
+        strike = float(contract["strike_price"])
+        pairs.setdefault(strike, {})[contract["instrument_type"]] = contract
+    levels = sorted(pairs)
+    center = levels.index(atm)
+    order = (center, center-1, center+1, center-2, center+2)
+    return [(levels[i], pairs[levels[i]]) for i in order if 0 <= i < len(levels)]
+
+
+def wing_file(directory, name, strike, side):
+    return directory / f"{name}-{strike:g}-{side}.json"
+
+
+def archive_wings(directory, wings):
+    for name, pairs in wings.items():
+        for strike, ce, pe, _ in pairs:
+            for side, bars in (("CE",ce), ("PE",pe)):
+                candles = [[t.isoformat(), *bars[t], bars.volume.get(t)] for t in sorted(bars)]
+                paper_history.save_json(wing_file(directory,name,strike,side), {"data":{"candles":candles}})
 
 
 def load_session(market, index, contracts, now):
@@ -652,7 +726,7 @@ def render_signal(label, session, ce, pe):
     plot = ""
     if "exit" in result:
         reason = {"stop": "Stop", "trailing": "Trail", "target": "Target", "timeout": "Time",
-                  "reversal": "Momentum reversal"}[result["reason"]]
+                  "reversal": "EMA reversal" if "ema" in result else "Momentum reversal"}[result["reason"]]
         if result.get("session_close"):
             reason = "Session close"
         metrics += (f'<div aria-label="Simulated SELL {side}">Sell {side}<b>₹{result["exit"]:.2f}</b>'
@@ -663,7 +737,9 @@ def render_signal(label, session, ce, pe):
     else:
         metrics += '<div>Sell<b>—</b><span>Pending</span></div>'
     gain = f'<span>Planned net target <b>INR {result["planned_gain"]:,.2f}</b></span>' if "planned_gain" in result else ""
-    facts = (f'<div class="facts">{gain}<span>ATR (5) <b>{result["atr"]:.2f}</b></span>'
+    measure = (f'EMA 200 <b>{result["ema"]:.2f}</b>' if "ema" in result
+               else f'ATR (5) <b>{result["atr"]:.2f}</b>')
+    facts = (f'<div class="facts">{gain}<span>{measure}</span>'
              f'<span>Net reward/risk <b>{result["net_ratio"]:.2f}×</b></span>'
              f'<span>Exposure <b>₹{result["exposure_inr"]:,.2f}</b></span>'
              f'<span>Planned risk <b>₹{result["planned_loss"]:,.2f}</b></span>'
@@ -691,7 +767,35 @@ def strike_rows(bars, day, *, demo_end=None):
     return [[t.strftime("%H:%M"), *bars[t],
              volume.get(t) if demo_end is None else 100*(12+(i*17)%37)+int(abs(bars[t][3]-bars[t][0])*1800)]
             for i, t in enumerate(sorted(bars))
-            if t.date() == day and (demo_end is None or t < demo_end)]
+            if t.date() == day and SESSION_OPEN <= (t.hour,t.minute) < (15,30) and (demo_end is None or t < demo_end)]
+
+
+def timeframe_history(request, client):
+    """Return earlier candles only. The plotted session is supplied by live updates."""
+    scale, day_text, name, *option = request.split("/")
+    day = date.fromisoformat(day_text)
+    today = datetime.now(IST).date()
+    if day > today or scale not in ("minutes", "days"):
+        raise ValueError
+    key = INDICES[name]
+    if option:
+        side, value, expiry_text = option
+        if side not in ("CE", "PE"):
+            raise ValueError
+        expiry, contracts = client.contracts(today, key)
+        if expiry.isoformat() != expiry_text:
+            raise ValueError
+        key = next((c["instrument_key"] for c in contracts
+                    if c["instrument_type"] == side and float(c["strike_price"]) == float(value)), None)
+        if not key:
+            raise ValueError
+    start = day-timedelta(days=14 if scale=="minutes" else 365)
+    end = day-timedelta(days=1)
+    path = f"/v3/historical-candle/{quote(key, safe='')}/{scale}/1/{end}/{start}"
+    bars = parse_candles(client._get(path)["candles"])
+    return [[t.strftime("%Y-%m-%d %H:%M"), *bars[t], bars.volume.get(t)]
+            for t in sorted(bars) if start <= t.date() <= end and
+            (scale=="days" or SESSION_OPEN <= (t.hour,t.minute) < (15,30))]
 
 
 def chain_chart(request, client):
@@ -711,10 +815,10 @@ def chain_chart(request, client):
     if not key:
         raise ValueError
     bars, session = client.last_session(key, day)
-    return dict(rows=strike_rows(bars, session), day=session.isoformat())
+    return dict(rows=strike_rows(bars, session), day=session.isoformat(), seed=client.ema_seed(key, session))
 
 
-def strike_chart(request):
+def strike_chart(request, client):
     day_text, name, side, value, clock = request.split("/")
     day = date.fromisoformat(day_text)
     today = datetime.now(IST).date()
@@ -724,26 +828,38 @@ def strike_chart(request):
         raise ValueError
     stamp = datetime.strptime(clock, "%H%M") - MINUTE
     folder = paper_history.ROOT / day.isoformat()
+    archived = paper_history.ROOT / "ema200" / day.isoformat()
+    if (archived/"sessions.csv").is_file():
+        state = json.loads((archived/"ema.json").read_text(encoding="utf8"))
+        for level, initial in state.get("wings", {}).get(name, []):
+            if level == strike:
+                bars = read_candles(wing_file(archived, name, strike, side))
+                return dict(rows=strike_rows(bars, day), seed=initial[0 if side=="CE" else 1])
+        if state["strikes"][name] == strike:
+            path = archived / (("sensex_" if name == "SENSEX" else "") + side.lower() + ".json")
+            return dict(rows=strike_rows(read_candles(path), day), seed=state["seeds"][name][1 if side=="CE" else 2])
     if day < today:
         # Historical lookups must never silently roll to the current expiry.
         opening = list(folder.glob(f"{name}-????-??-??-{strike:g}.json"))
         path = folder / (("sensex_" if name == "SENSEX" else "") + side.lower() + ".json")
         if len(opening) == 1 and path.is_file():
-            return strike_rows(read_candles(path), day)
+            return dict(rows=strike_rows(read_candles(path), day))
         files = list((folder / "chain").glob(f"{name}-????-??-??-{stamp:%H%M}.json"))
         if len(files) != 1:
-            return ""
+            return dict(rows=[])
         picks = json.loads(files[0].read_text(encoding="utf8"))[side]
         key = next((p[2] for p in picks if p[0] == strike), None)
         if not key:
-            return ""
-    client = Market(DEFAULT_TOKEN)
+            return dict(rows=[])
     client.reload_credentials()
     if day == today:
         _, contracts = client.contracts(day, INDICES[name])
         key = next((c["instrument_key"] for c in contracts if c["instrument_type"] == side
                     and float(c["strike_price"]) == strike), None)
-    return strike_rows(client.candles(key, day, historical=day < today), day) if key else []
+    if not key:
+        return dict(rows=[])
+    rows = strike_rows(client.candles(key, day, historical=day < today), day)
+    return dict(rows=rows, seed=client.ema_seed(key, day) if rows else None)
 
 
 def signal_grid(sessions, strikes=None):
@@ -775,8 +891,9 @@ def signal_grid(sessions, strikes=None):
         state = {"target": "target", "stop": "stop", "trailing": "stop",
                  "timeout": "partial", "reversal": "partial"}.get(trade.get("reason"), "open")
         marker = f' class="trade-{state}"'
+        setup = f'<br>{escape(trade["setup"])}' if "ema" in trade else ""
         rows.append(f'<tr{marker}><td>{number}</td><td>{when:%Y-%m-%d %H:%M}</td>'
-                    f'<td>{name} {trade["side"]}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
+                    f'<td>{name} {trade["side"]}{setup}</td><td>{contract}</td><td>{trade["entry"]:.2f}</td>'
                     f'{levels}<td>{exit_price}</td><td>{sold}</td><td{pnl}>{net}</td></tr>')
     return (f'<div class="signal-grid"><table><thead><tr>{SIGNAL_HEADING}'
             '</tr></thead><tbody>' + "".join(reversed(rows)) + '</tbody></table></div>')
@@ -832,7 +949,7 @@ MONITOR_START = (9, 0)
 SESSION_OPEN = (9, 15)
 
 
-def render_windows(sessions, now, unavailable=False, idle=False, *, paced=False):
+def render_windows(sessions, now, unavailable=False, idle=False, *, paced=False, ema_only=False):
     start = now.replace(hour=9, minute=15, second=0, microsecond=0)
     trades = {}
     counts_by_window = Counter()
@@ -901,6 +1018,10 @@ def render_windows(sessions, now, unavailable=False, idle=False, *, paced=False)
                                 f'<br>10m · {ten_minute[name][n, "CE"]} CE / {ten_minute[name][n, "PE"]} PE'
                                 f'<br>Option checks · {checks[name][n]}</div>'
                                 for name, c in events.items())
+            if ema_only:
+                raw_label = f"{raw} EMA setups"
+                breakdown = "".join(f'<div>{name} | {c[n,"CE"]} CE / {c[n,"PE"]} PE</div>'
+                                    for name,c in events.items())
             if rejections[n]:
                 breakdown += '<div>Skipped checks</div>' + "".join(
                     f'<div>{name} · {qty} × {escape(reason)}</div>'
@@ -913,7 +1034,7 @@ def render_windows(sessions, now, unavailable=False, idle=False, *, paced=False)
     return "".join(cells)
 
 
-def session_targets(sessions, now):
+def session_targets(sessions, now, ema_only=False):
     start = now.replace(hour=9, minute=15, second=0, microsecond=0)
     entries = [(t["entry_bar"] - start)//MINUTE for day in sessions.values() for t in day.trades]
     cells = []
@@ -923,6 +1044,10 @@ def session_targets(sessions, now):
         carry = max(0, entry_budget(left) - target - sum(m < left for m in entries))
         style = "next" if now < begin else "watch" if now < end else "filled" if taken else "skip"
         detail = "Scheduled" if now < begin else f"{carry} carried in"
+        if ema_only:
+            cells.append(f'<li class="{style}"><time>{begin:%H:%M}&ndash;{end:%H:%M}</time>'
+                         f'<b>{taken} entries</b><span>EMA 200</span></li>')
+            continue
         cells.append(f'<li class="{style}"><time>{begin:%H:%M}&ndash;{end:%H:%M}</time>'
                      f'<b>Target {target}</b><div>Trade signals: <strong>{taken}</strong></div>'
                      f'<span>{detail}</span></li>')
@@ -1018,8 +1143,9 @@ def live_display(data, seeds, flow, now):
                 high, low = max(high, h), min(low, l)
             bars[minute] = opened, high, low, spot
             status = f"Live index {stamp:%H:%M:%S} IST"
+            seed_state = item.get("ema_seed") if item.get("ema_day") == str(minute.date()) else None
             item["chart"] = (f'<div class="row caption">Index · 1 min candles<b>{status} · forming</b></div>'
-                             f'{canvas_chart(bars)}')
+                             f'{canvas_chart(bars, seed_state, item.get("markers"))}')
         fresh_count = 0
         premium = ""
         updated = []
@@ -1063,7 +1189,11 @@ def live_display(data, seeds, flow, now):
 
 
 
-def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None, active_from=None, display_seeds=None, publish_alerts=None):
+def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confirmed=False, filtered=False, index_closes=None, auction_bars=None, active_from=None, display_seeds=None, publish_alerts=None, ema_history=False, ema_only=False):
+    ema_seeds, higher, wings = {}, {}, {}
+    if ema_only:
+        filtered = confirmed = False
+        ema_path = paper_history.ROOT / "ema200" / now.date().isoformat()
 
     strikes, contract_info = {}, {}
     warnings = []
@@ -1119,6 +1249,32 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 try:
                     labels[name], inputs[name], strikes[name] = load_session(market, index, contracts, now)
                     contract_info[name] = (expiry, strikes[name], inputs[name][3])
+                    if ema_only:
+                        band = strike_band(contracts, strikes[name])
+                        instruments = [index]
+                        wings[name] = []
+                        higher[name] = market.ema_seed(index, now.date(), 5)
+                        ema_seeds[name] = [market.ema_seed(index, now.date())]
+                        for strike, pair in band:
+                            if any(side not in pair or int(pair[side]["lot_size"]) != inputs[name][3]
+                                   for side in ("CE","PE")):
+                                raise DataError(f"Incomplete contract pair at {strike:g}")
+                            keys = [pair[side]["instrument_key"] for side in ("CE","PE")]
+                            instruments.extend(keys)
+                            initial = [market.ema_seed(key, now.date()) for key in keys]
+                            if strike == strikes[name]:
+                                ema_seeds[name].extend(initial)
+                            else:
+                                calls, puts = ({}, {})
+                                if clock >= (9,31):
+                                    calls, puts = (market.wing_candles(key, now) for key in keys)
+                                wings[name].append((strike,calls,puts,initial))
+                        if clock < (15,30) and (monitor_flow := getattr(market, "flow", None)):
+                            monitor_flow.subscribe(now.date(), instruments, {})
+                        levels_text = " / ".join(f"{k:g}" for k,_ in sorted(band))
+                        labels[name] += f"<span>1m retest | 5m index EMA 200 | CE + PE {levels_text}</span>"
+                        if len(band) < 5:
+                            warnings.append(f"{name} {len(band)}/5 strikes available")
                     if filtered:
                         bars = inputs[name][0]
                         bars.preopen_range = levels
@@ -1195,15 +1351,35 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     cutoff = now
     if trading_day and not errors and not idle:
         try:
-            if filtered:
-                cutoff = completed_through(inputs, now)
+            if filtered or ema_only:
+                checked = dict(inputs)
+                for name, pairs in wings.items():
+                    for strike, ce, pe, _ in pairs:
+                        checked[f"{name} {strike:g}"] = (inputs[name][0], ce, pe)
+                cutoff = completed_through(checked, now)
                 if cutoff < now:
                     warnings.append(f"Waiting for {cutoff:%H:%M} IST candles")
-            sessions = simulate_indices(inputs, fees, slip, as_of=cutoff, confirmed=confirmed, filtered=filtered,
-                                        enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan,
-                                        rolling=filtered, active_from=active_from, paced=paced,
-                                        replay_cache=market.replay_cache if monitor and scan else None,
-                                        strategies=STRATEGIES if filtered else None)
+            if ema_only:
+                session_file = ema_path / "ema.json"
+                if feed == "paper" and session_file.exists():
+                    state = json.loads(session_file.read_text(encoding="utf8"))
+                    if state["strikes"] != strikes:
+                        raise DataError("Opening ATM pair changed. EMA replay paused.")
+                    ema_seeds = state["seeds"]
+                    higher = state["higher"]
+                    for name, pairs in wings.items():
+                        saved = state["wings"][name]
+                        if [x[0] for x in saved] != [x[0] for x in pairs]:
+                            raise DataError("EMA strike band changed during replay.")
+                        wings[name] = [(k,c,p,seed) for (k,c,p,_),(_,seed) in zip(pairs,saved)]
+                sessions = ema_strategy.simulate(inputs, strikes, ema_seeds, cutoff, fees, slip,
+                                                 "mtf", higher=higher, wings=wings)
+            else:
+                sessions = simulate_indices(inputs, fees, slip, as_of=cutoff, confirmed=confirmed, filtered=filtered,
+                                            enhanced=filtered, rupee_exits=feed in ("paper", "sample"), scan=scan,
+                                            rolling=filtered, active_from=active_from, paced=paced,
+                                            replay_cache=market.replay_cache if monitor and scan else None,
+                                            strategies=STRATEGIES if filtered else None)
         except (OSError, HTTPException):
             errors["Session"] = "Strike history unavailable. Retrying."
         except DataError as exc:
@@ -1270,7 +1446,33 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
     if publish_alerts is not None:
         publish_alerts(now.date(), alert_version, alerts)
     storage = "MySQL off"
-    if journal is not None:
+    if ema_only:
+        total = " | ".join(["EMA 200", *warnings, total])
+        storage = "EMA paper ledger"
+        if sessions and feed == "paper":
+            directory = ema_path
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                trades = [dict(index=n, **t) for n,d in sessions.items() for t in d.trades]
+                if not session_file.exists() and (trades or (cutoff.hour, cutoff.minute) >= (15,30)):
+                    band_seeds = {n:[[k,seed] for k,_,_,seed in pairs] for n,pairs in wings.items()}
+                    paper_history.save_json(session_file, dict(strikes=strikes, seeds=ema_seeds,
+                                                              higher=higher, wings=band_seeds))
+                paper_history.save_json(directory/"trades.json", json.loads(json.dumps(
+                    dict(as_of=cutoff, fees=fees, slip=slip, net=sum(d.net for d in sessions.values()),
+                         trades=sorted(trades, key=lambda t:t["signal_no"])), default=str)))
+                if (cutoff.hour, cutoff.minute) >= (15, 30) and not (directory/"sessions.csv").exists():
+                    archive_wings(directory, wings)
+                    paper_history.archive(directory, inputs, fees, slip)
+            except OSError:
+                storage = "EMA ledger save failed"
+            if journal and any(d.trades for d in sessions.values()):
+                try:
+                    journal.save(feed, cutoff, sessions, contract_info)
+                    storage += " | MySQL saved"
+                except JournalError:
+                    storage += " | MySQL save failed"
+    elif journal is not None:
         storage = "MySQL · waiting for complete data"
         if sessions and feed == "paper" and not any(day.trades for day in sessions.values()):
             storage = "MySQL | Waiting for first entry"
@@ -1319,10 +1521,13 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                                    if day.watch_strike is not None else f"Rechecking {side} eligibility")
                     labels[name] += f"<span>{watch_label}</span>"
                 option = ce if side == "CE" else pe
+                for level, calls, puts, _ in wings.get(name, []):
+                    if level == day.watch_strike:
+                        option = calls if side == "CE" else puts
                 stamp = cutoff.replace(second=0, microsecond=0) - MINUTE
                 if not scan and stamp in option:
                     premium = option[stamp][3]
-                    day.watch_note += (f" {strikes[name]:,.0f} {side} last close INR {premium:.2f}."
+                    day.watch_note += (f" {day.watch_strike or strikes[name]:,.0f} {side} last close INR {premium:.2f}."
                                        f" One lot INR {premium*lot:,.2f} before fees.")
                 if any(w in (name + " bid/ask unavailable", name + " quote authorization denied") for w in warnings):
                     day.watch_note += " Quote access unavailable. Entry blocked."
@@ -1338,6 +1543,11 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                     ce = scan.loaded.get((name, side, strike), ce)
                 else:
                     pe = scan.loaded.get((name, side, strike), pe)
+            if ema_only and day.trades:
+                for level, calls, puts, _ in wings[name]:
+                    if level == day.trades[-1]["strike"]:
+                        ce, pe = calls, puts
+                labels[name] += f'<span>{day.trades[-1]["setup"]}</span>'
             signal = render_signal(labels[name], sessions[name], ce, pe)
         if display_seeds is not None and name in display_seeds:
             active = premium_history = None
@@ -1353,21 +1563,32 @@ def snapshot_data(market, now, fees, slip, *, journal=None, feed="paper", confir
                 elif session.watch:
                     active = session.watch_strike, session.watch[0]
             display_seeds[name] += (dict(charts.get(name) or {}), active, premium_history)
+        markers = {}
+        if ema_only and name in sessions:
+            for trade in sessions[name].trades:
+                for field, action in (("entry_bar","Buy"), ("exit_bar","Sell")):
+                    if field in trade:
+                        markers.setdefault(trade[field].strftime("%H:%M"), []).append([action,trade["side"],trade["strike"]])
         chart_html = ""
+        seed_state = None
         if charts.get(name):
+            if ema_only and name in ema_seeds:
+                seed_state = ema_seeds[name][0]
+            elif ema_history and not preopen:
+                seed_state = market.ema_seed(INDICES[name], chart_days[name])
             label = "Today's session" if chart_days[name] == now.date() else "Last session"
             if preopen:
                 label = "Pre-open samples"
             chart_html = (f'<div class="row caption">Index · 1 min candles<b>'
                           f'{label} · {chart_days[name]:%a %d %b %Y}</b></div>'
-                          f'{canvas_chart(charts[name])}')
+                          f'{canvas_chart(charts[name], seed_state, markers)}')
         indices[name] = dict(price=prices.get(name, "\u2014"), expiry=expiries.get(name, "\u2014"),
                              chain=chains.get(name, '<tr><td colspan="3">Unavailable</td></tr>'),
-                             signal=signal, chart=chart_html)
-    return dict(feed=feed, indices=indices, total=total, journal=storage, day=now.date().isoformat(),
+                             signal=signal, chart=chart_html, markers=markers, ema_seed=seed_state, ema_day=str(chart_days.get(name)))
+    return dict(feed=feed, ema_only=ema_only, indices=indices, total=total, journal=storage, day=now.date().isoformat(),
                 time=now.strftime("%d %b %Y \u00b7 %H:%M:%S IST"),
-                targets=session_targets(sessions, now),
-                windows=render_windows(sessions, now, bool(errors), idle, paced=paced),
+                targets=session_targets(sessions, now, ema_only),
+                windows=render_windows(sessions, now, bool(errors), idle, paced=paced, ema_only=ema_only),
                 alerts=alerts, alert_version=alert_version,
                 signal_time=cutoff.strftime("%d %b %Y \u00b7 %H:%M:%S IST") if sessions else "Unavailable",
                 signals_ready=bool(sessions) and cutoff == now,
@@ -1481,7 +1702,7 @@ def render_page(data, fees, slip):
                       .replace("@HIDDEN", "hidden").replace("@EXPIRY", "…").replace("@CHAIN", "")
                       .replace("@SIGNAL", "<p>Loading MCX quotes…</p>").replace("@CHART", ""))
     return ((before + "".join(panels) + after)
-            .replace("@STRATEGIES", " \u00b7 ".join(escape(PROFILES[key]["label"]) for key in STRATEGIES))
+            .replace("@STRATEGIES", "EMA 200 | 1m breakout + retest | 5m index | ATM +/- 2" if data.get("ema_only", True) else " \u00b7 ".join(escape(PROFILES[key]["label"]) for key in STRATEGIES))
             .replace("@BUTTONS", "".join(buttons)).replace("@TOTAL", data["total"])
             .replace("@BREAKDOWN_HIDDEN", "" if data["hits"] else "hidden").replace("@TARGETS", data.get("targets", "")).replace("@WINDOWS", data["windows"]).replace("@HITS", data["hits"])
             .replace("@POWER_STATUS", data.get("power", ""))
@@ -1499,7 +1720,7 @@ def render_page(data, fees, slip):
             .replace("@FEES", f"{fees:.2f}").replace("@SLIP", f"{slip:.2f}"))
 
 
-def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=False, scroll_test=False):
+def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=False, scroll_test=False, ema_only=False):
     """Fictional sessions with non-overlapping call and put breakouts."""
     spot, ce, pe = demo(1)
     start = min(spot)
@@ -1527,13 +1748,35 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
     session = {INDEX: spot, "NIFTYCE": ce, "NIFTYPE": pe,
                INDICES["SENSEX"]: second_spot, "SENSEXCE": second_put, "SENSEXPE": second_put}
 
+    if ema_only:
+        # Deterministic test candles. Both legs use the same engine as the paper feed.
+        session = {}
+        for name, key in INDICES.items():
+            up = name == "NIFTY"
+            base, direction = (25000, 1) if up else (82000, -1)
+            session[key], rising, falling = {}, {}, {}
+            for i in range(SESSION_MINUTES):
+                t = start+i*MINUTE
+                level = base+direction*(3 if up else 10)*min(i, 32)
+                session[key][t] = (level, level+.2, level-.2, level)
+                close = 70+i*.12
+                touches = range(20 if up else 34, 152, 28)
+                touch = i in touches
+                if i+2 in touches:
+                    close = 69
+                rising[t] = (close, close+.1, 69 if touch else close-.05, close)
+                opposing = 100-i*.1
+                falling[t] = (opposing, opposing+.1, opposing-.1, opposing)
+            session[name+"CE"], session[name+"PE"] = (rising, falling) if up else (falling, rising)
+
     class SampleMarket:
         def contracts(self, day, index):
             name, strike, lot, expiry = (("NIFTY", 25000, 50, 6) if index == INDEX
                                          else ("SENSEX", 82000, 20, 8))
             return date(2026, 1, expiry), [
-                dict(strike_price=strike, instrument_type=side, instrument_key=name+side, lot_size=lot)
-                for side in ("CE", "PE")]
+                dict(strike_price=strike+offset*(50 if index==INDEX else 100),
+                     instrument_type=side, instrument_key=name+side, lot_size=lot)
+                for offset in (range(-2,3) if ema_only else [0]) for side in ("CE", "PE")]
 
         def chain(self, expiry, index, day=None):
             if index == INDEX:
@@ -1550,8 +1793,15 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
         def candles(self, key, day, historical=False):
             return session[key]
 
+        def wing_candles(self, key, now):
+            return session[key]
+
+        def ema_seed(self, key, day, interval=1):
+            price = session[key][start][3]
+            return [price, price, 375]
+
     data = snapshot_data(SampleMarket(), start + minutes * MINUTE, fees, slip, journal=journal,
-                         feed="sample" if paper_plan else "demo", index_closes={INDEX: 24900, INDICES["SENSEX"]: 82300})
+                         ema_only=ema_only, ema_history=ema_only, feed="sample" if paper_plan or ema_only else "demo", index_closes={INDEX: 24900, INDICES["SENSEX"]: 82300})
     if scroll_test:
         # UI fixtures only. Never feed these entries into the scanner or journal.
         fixtures = {name: Session() for name in INDICES}
@@ -1595,8 +1845,23 @@ def preview(fees, slip, *, journal=None, minutes=SESSION_MINUTES, paper_plan=Fal
                      "Static preview with fictional prices and lot size."))
 
 
+def load_report(journal, feed, day):
+    path = paper_history.ROOT / "ema200" / day.isoformat() / "trades.json"
+    if feed == "paper" and path.exists():
+        sessions = {name:Session() for name in INDICES}
+        for trade in json.loads(path.read_text(encoding="utf8"))["trades"]:
+            for field in ("entry_bar","exit_bar"):
+                if field in trade:
+                    trade[field] = datetime.fromisoformat(trade[field])
+            sessions[trade.pop("index")].trades.append(trade)
+        return sessions, {}
+    if journal is None:
+        return {}, {}
+    return journal.load(feed, day)
+
+
 def saved_report(journal, feed, day):
-    sessions, strikes = journal.load(feed, day)
+    sessions, strikes = load_report(journal, feed, day)
     if not sessions:
         raise JournalError(f"No {feed} breakdown saved for {day}.")
     style = TEMPLATE.split("<style>", 1)[1].split("</style>", 1)[0]
@@ -1611,7 +1876,7 @@ def saved_report(journal, feed, day):
 
 
 def daily_breakdown(journal, day):
-    sessions, strikes = journal.load("paper", day)
+    sessions, strikes = load_report(journal, "paper", day)
     html = render_hits(sessions, strikes)
     if not html:
         return dict(title="", html="")
@@ -1689,18 +1954,34 @@ class SnapshotCache:
 
 def loading_snapshot(now):
     return dict(feed="paper", day=now.date().isoformat(), time=now.strftime("%H:%M:%S IST"),
-                total="Loading market data...", journal="", targets=session_targets({}, now), windows=render_windows({}, now),
+                total="Loading EMA 200...", journal="", targets=session_targets({}, now, True), windows=render_windows({}, now, ema_only=True),
                 alerts=[], available=False, hits="", loading=True,
                 indices={name: dict(price="...", expiry="...", signal="<h2>Loading quotes...</h2>",
                                     chain="", chart="") for name in INDICES})
 
 
 def serve(market, args, journal=None):
+    # Chart requests use separate API clients but reuse prior closes by contract and session.
+    option_ema_cache = {}
+
+    def option_client():
+        client = Market(DEFAULT_TOKEN)
+        client._ema_cache = option_ema_cache
+        return client
+
+    whatsapp = WhatsAppAlerts() if getattr(args, "whatsapp", False) else None
     sound = SoundAlerts()
 
     @lru_cache(maxsize=1)
     def demo_page(scroll_test=False):
-        return preview(40, .05, minutes=152, paper_plan=True, scroll_test=scroll_test).encode()
+        return preview(40, .05, minutes=SESSION_MINUTES, ema_only=True, scroll_test=scroll_test).encode()
+
+    @lru_cache(maxsize=24)
+    def history_bytes(request):
+        client = option_client()
+        client.reload_credentials()
+        rows = timeframe_history(request, client)
+        return json.dumps(rows, separators=(",", ":"), allow_nan=False).encode()
 
     # MCX quote work never blocks the paper scanner or shares its mutable feed state.
     mini_sound = SoundAlerts()
@@ -1761,22 +2042,11 @@ def serve(market, args, journal=None):
                             folder, name, observed, market.index_quotes.get(index))
                     except (OSError, ValueError, TypeError, AttributeError):
                         print(f"{name} pre-open samples unavailable", file=sys.stderr)
-            active_from = None
-            if not args.confirmed and now.weekday() < 5 and (now.hour, now.minute) >= MONITOR_START:
-                active_from = paper_history.rolling_start(folder, now)
-            data = snapshot_data(market, now, args.fees, args.slip, journal=journal,
-                                 confirmed=args.confirmed, filtered=not args.confirmed,
-                                 index_closes=closes, auction_bars=auction_bars, active_from=active_from,
-                                 display_seeds=display_seeds, publish_alerts=self.publish_alerts)
-            if journal is not None and not data["available"]:
-                try:
-                    saved = daily_breakdown(journal, now.date())
-                    if saved["html"]:
-                        data["hits"] = saved["html"].replace(
-                            '<p class="hit-notice">', '<p class="hit-notice">Last saved MySQL breakdown. Live data unavailable.', 1)
-                        data["available"] = True
-                except (JournalError, ValueError, TypeError, KeyError):
-                    data["journal"] = "MySQL read failed"
+            data = snapshot_data(market, now, args.fees, args.slip, ema_only=True, journal=journal,
+                                 index_closes=closes, auction_bars=auction_bars,
+                                 display_seeds=display_seeds, publish_alerts=self.publish_alerts, ema_history=True)
+            if whatsapp:
+                whatsapp.update(data["alerts"])
             data["live_quotes"] = dict(
                 upstox=market.flow.status if market.flow else "Inactive",
                 kite=market.flow.kite.status if market.flow else "Inactive",
@@ -1827,9 +2097,17 @@ def serve(market, args, journal=None):
                     item = dict(item, paper=scanner[1]["paper"] if scanner else "Waiting for paper scanner")
                 self.send_body(json.dumps(item, ensure_ascii=False).encode(), "application/json", stale=stale)
                 return
+            if self.path.startswith("/api/chart-history/"):
+                try:
+                    payload = history_bytes(self.path.removeprefix("/api/chart-history/"))
+                except (ValueError, KeyError, IndexError, TypeError, OSError, HTTPException, DataError):
+                    self.send_error(503)
+                    return
+                self.send_body(payload, "application/json")
+                return
             if self.path.startswith("/api/chain-chart/"):
                 try:
-                    client = Market(DEFAULT_TOKEN)
+                    client = option_client()
                     client.reload_credentials()
                     result = chain_chart(self.path.removeprefix("/api/chain-chart/"), client)
                 except (ValueError, KeyError, TypeError, IndexError, OSError, HTTPException, DataError):
@@ -1838,10 +2116,10 @@ def serve(market, args, journal=None):
                 return
             if self.path.startswith("/api/strike/"):
                 try:
-                    rows = strike_chart(self.path.removeprefix("/api/strike/"))
+                    result = strike_chart(self.path.removeprefix("/api/strike/"), option_client())
                 except (ValueError, KeyError, TypeError, IndexError, OSError, HTTPException, DataError):
-                    rows = []
-                self.send_body(json.dumps({"rows": rows or []}).encode(), "application/json")
+                    result = {"rows": []}
+                self.send_body(json.dumps(result).encode(), "application/json")
                 return
             if self.path in ("/demo/watch.wav", "/demo/entry.wav", "/demo/exit.wav"):
                 self.send_body(preview_wav(Path(self.path).stem), "audio/wav")
@@ -1858,10 +2136,8 @@ def serve(market, args, journal=None):
                     self.send_error(400)
                     return
                 try:
-                    if journal is None:
-                        raise JournalError("Unavailable")
                     data = daily_breakdown(journal, day)
-                except (JournalError, ValueError, KeyError, TypeError):
+                except (JournalError, ValueError, KeyError, TypeError, OSError):
                     self.send_error(503)
                     return
                 self.send_body(json.dumps(data).encode(), "application/json")
@@ -1951,7 +2227,7 @@ def main():
     mode.add_argument("--history", type=date.fromisoformat, help="Read one past index session and exit")
     parser.add_argument("--index", choices=INDICES, default="NIFTY", help="Index for --history")
     mode.add_argument("--demo", action="store_true", help="Open a synthetic dashboard without a token")
-    parser.add_argument("--confirmed", action="store_true", help="Use the earlier option breakout filter alone instead of the full trend and volume filters")
+    parser.add_argument("--whatsapp", action="store_true", help="Send fresh EMA paper entries to configured WhatsApp recipients")
     parser.add_argument("--port", type=int, default=0, help="Local dashboard port (default: automatic)")
     parser.add_argument("--no-browser", action="store_true", help="Serve without opening a new tab")
     parser.add_argument("--mysql", action="store_true", help="Save breakdowns to an existing local MySQL database")
@@ -1966,7 +2242,7 @@ def main():
         parser.error("--history reads index candles only. Use --saved to read a breakdown.")
     try:
         journal = None
-        if not args.history or args.saved:
+        if args.mysql or (args.saved and (args.demo or not (paper_history.ROOT/"ema200"/str(args.saved)/"trades.json").exists())):
             try:
                 journal = local_journal(read_only=bool(args.saved))
             except JournalError as exc:
@@ -1980,10 +2256,9 @@ def main():
                 page = saved_report(journal, feed, args.saved)
                 output = Path(f"saved_breakdown_{feed}_{args.saved}.html").resolve()
             else:
-                page = preview(args.fees, args.slip, journal=journal)
+                page = preview(args.fees, args.slip, ema_only=True)
                 output = Path("upstox_demo.html").resolve()
-                if journal:
-                    print("Demo breakdown saved to MySQL.")
+
             output.write_text(page, encoding="utf-8")
             print(output)
             webbrowser.open(output.as_uri())

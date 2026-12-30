@@ -16,11 +16,14 @@ class OptionChartTests(unittest.TestCase):
         stamp = datetime(2026, 12, 24, 9, 15, tzinfo=IST)
         client.last_session.return_value = {stamp: (11, 12, 10, 11)}, day
         for side in ("CE", "PE"):
+            client.ema_seed.return_value = [10, 9, 375] if side == "CE" else [12, 13, 375]
             result = chain_chart(f"NIFTY/{side}/25300/{expiry}", client)
             self.assertEqual(client.contracts.call_args.args[1], INDICES["NIFTY"])
             self.assertEqual(client.last_session.call_args.args[0], side)
             self.assertEqual(result["rows"], [["09:15", 11, 12, 10, 11, None]])
             self.assertEqual(result["day"], day.isoformat())
+            client.ema_seed.assert_called_with(side, day)
+            self.assertEqual(result["seed"], client.ema_seed.return_value)
         with self.assertRaises(ValueError):
             chain_chart("NIFTY/PE/25300/2027-01-01", client)
         with self.assertRaises(ValueError):

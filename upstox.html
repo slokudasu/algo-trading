@@ -529,6 +529,9 @@ body:has(.scroll-test) .report-controls{display:none}
 .terminal-plot:fullscreen .strike-body{flex:1;display:flex;flex-direction:column;min-height:0}
 .terminal-plot canvas{flex:1;width:100%;height:clamp(290px,45vh,460px);min-height:0;display:block;touch-action:none;cursor:crosshair}
 .terminal-plot .strike-title{background:white;border-bottom:1px solid #e5e9ef}
+.chart-head [role=status]{font-size:11px;color:#596781}
+.terminal-plot .chart-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.terminal-plot .interval{background:#f5f7fb;color:#243657;border:1px solid #ced7e4;border-radius:5px;font:600 13px "Segoe UI",sans-serif;min-height:31px;padding:3px 6px;cursor:pointer}
 .terminal-plot .readout{font:12px/1.7 system-ui;font-variant-numeric:tabular-nums;padding:2px 6px;color:#485269}
 .terminal-plot .chart-tools{background:white;flex-wrap:wrap;border-top:1px solid #edf0f5}
 .terminal-plot .chart-tools button[aria-pressed=true]{background:#e0f8f1;color:#007960}
@@ -555,6 +558,41 @@ body:has(.scroll-test) .report-controls{display:none}
 #session-counts strong{color:var(--ink);font-size:15px}
 .schedule-dialog .windows li{padding:7px}
 @media(max-width:960px){.schedule-dialog .windows{grid-template-columns:repeat(2,minmax(0,1fr))}}
+ .ema-dialog{width:min(406px,96vw);padding:18px 18px 12px;border:0;border-radius:8px;color:#32343b;box-shadow:0 4px 20px #14243c30;font-size:13px}
+.ema-dialog::backdrop{background:#16244220}
+.ema-dialog strong{font-size:17px}
+.ema-dialog button{border-radius:6px;padding:7px 10px;color:inherit}
+.ema-dialog .row button{font:22px Arial;border:none;padding:0 4px}
+.ema-tabs,.ema-actions{display:flex;gap:20px}
+.ema-tabs{margin-top:14px;border-bottom:4px solid #e9e9eb}
+.ema-tabs button,.ema-tabs button[aria-pressed=true]{background:white;color:inherit;border:0;border-bottom:4px solid transparent;border-radius:0;margin-bottom:-4px;padding:6px 0}
+.ema-tabs button[aria-pressed=true]{border-color:#32343b}
+.ema-dialog section{display:grid;gap:14px;padding:22px 0;min-height:230px}
+.ema-dialog section:first-of-type{grid-template-columns:1fr 1fr}
+.ema-dialog label{display:flex;align-items:center;gap:7px}
+.ema-dialog input{margin:0;accent-color:#494b50;min-width:0}
+.ema-dialog input[type=checkbox]{width:16px;height:16px}
+.ema-ranges>div{display:grid;grid-template-columns:76px 1fr 1fr 1fr;align-items:center;gap:9px}
+.ema-ranges input[type=number]{width:100%;height:32px;border:1px solid #d3d6df;border-radius:6px;padding:5px;color:inherit}
+.ema-track{position:relative;height:10px;background:#64666e;border-radius:8px}
+.ema-track input{appearance:none;position:absolute;inset:0;width:100%;height:10px;pointer-events:none;background:transparent}
+.ema-track input::-webkit-slider-thumb{appearance:none;pointer-events:auto;border-radius:50%;width:12px;height:12px;background:white;border:1px solid #222;cursor:grab}
+.ema-track input::-moz-range-thumb{pointer-events:auto;background:white;border:1px solid #222}
+.ema-actions{border-top:1px solid #ddd;margin:0 -18px;padding:14px 18px 0;gap:10px}
+.ema-actions button:first-child{margin-right:auto}
+.ema-actions button:last-child{background:#303136;color:white}
+.ema-dialog:has(.ema-style:not([hidden])){width:min(344px,96vw)}
+.ema-dialog .ema-style{padding-bottom:10px}
+.ema-style h4{margin:4px 0 0;font-size:10px;color:#787d89;text-transform:uppercase;font-weight:500}
+.ema-style>div{display:grid;grid-template-columns:110px 68px 44px;gap:7px}
+.ema-style select,.ema-swatch{height:30px;background:white;border:1px solid #cdd2dc;border-radius:5px;color:inherit}
+.ema-style>label select{margin-left:55px;width:90px}
+.ema-style select:disabled,.ema-swatch:has(:disabled){background:#e9e9ec}
+.ema-swatch{padding:2px 5px}
+.ema-swatch input{border:none;padding:0;background:none;width:22px;height:22px;cursor:pointer}
+.ema-swatch input::-webkit-color-swatch-wrapper{padding:0}
+.ema-swatch input::-webkit-color-swatch{border:0;border-radius:2px}
+.ema-swatch i{width:27px;pointer-events:none}
 </style></head>
 <body data-live>
 <header><nav><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true">
@@ -605,11 +643,11 @@ body:has(.scroll-test) .report-controls{display:none}
 </div>
 </dialog>
 <dialog class="schedule-dialog" id="timings" aria-labelledby="timings-heading">
-<div class="report-head"><h2 id="timings-heading">Breakout timings (IST)</h2>
+<div class="report-head"><h2 id="timings-heading">EMA 200 timings (IST)</h2>
 <button type="button" aria-label="Close timings" autofocus>&times;</button></div>
 <div class="timing-body">
-<h3>Breakout monitoring windows</h3>
-<ol class="windows" id="monitor-windows" aria-label="Breakout monitoring windows in IST">@WINDOWS</ol>
+<h3>EMA 200 monitoring windows</h3>
+<ol class="windows" id="monitor-windows" aria-label="EMA 200 monitoring windows in IST">@WINDOWS</ol>
 </div>
 </dialog>
 <div class="desk">
@@ -618,9 +656,9 @@ body:has(.scroll-test) .report-controls{display:none}
 </div><div class="total">@TOTAL</div></div>
 <div class="overview">
 <div class="alert-strip" id="alert-strip" data-kind="@ALERT_KIND">
-<strong id="alert-message" role="status" title="TR is the initial target price. Uncapped paper trades do not automatically exit at TR.">@ALERTS</strong>
+<strong id="alert-message" role="status" title="TR is the simulated target price.">@ALERTS</strong>
 </div>
-<div class="trade-heading"><strong>Breakout signals &middot; NIFTY + SENSEX</strong>
+<div class="trade-heading"><strong>EMA 200 signals &middot; NIFTY + SENSEX</strong>
 <div id="report-status" role="status" hidden></div>
 <a href="#all-trades" id="view-trades" class="trade-icon" aria-haspopup="dialog" aria-label="View all" title="View all">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/></svg></a>
@@ -630,7 +668,7 @@ body:has(.scroll-test) .report-controls{display:none}
 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg></a></div>
 <dialog id="all-trades" aria-labelledby="report-heading">
 <div class="report-head">
-<h2 id="report-heading">All breakout signals</h2>
+<h2 id="report-heading">All EMA 200 signals</h2>
 <label>Date (IST) <input id="all-trades-date" type="date" required></label>
 <button type="button" aria-label="Close breakout report" autofocus>&times;</button>
 </div>
@@ -662,9 +700,8 @@ body:has(.scroll-test) .report-controls{display:none}
 <!-- panel -->
 </div>
 <footer><details><summary>Risk limits · @CAPITAL · ₹@BUDGET daily loss budget</summary>
-<p>Each signal counts one simulated entry. Exits are excluded. Expand the counts for raw breakouts by index and side, including moves filtered out or occurring during open trades. The signal candle determines the window. The daily goal is ten qualifying entries across both indices. Multiple entries may occur in one window after earlier trades close. Cards show the latest entry and total count.</p>
-<p>Monitor from 09:00 IST. Use the first 15 candles for history, then recalculate 5, 10 and 15 minute highs and lows on every close. Strong moves can enter directly. Weaker breaks need a retest in the same window. The five session targets are 4, 1, 1, 2 and 2 qualified entries across both indices. Unused slots carry forward until 15:20 IST. One lot at a time. The ten breakout windows below the targets track activity separately. @RISK TR shows the initial target price. New paper trades can run past TR until a protective stop, confirmed reversal or scheduled exit. Gaps can exceed the planned loss. Assumed charges ₹@FEES per round trip and slippage ₹@SLIP per unit per fill.
-Signals use completed one-minute candles and simulated opening fills. No account positions or orders are monitored.</p></details>
+<p>The scanner follows the opening ATM strike and two listed strikes on either side for each index. The last completed 5-minute and 1-minute index closes must agree above EMA 200 for CE or below for PE. The option must close above its 1-minute EMA after crossing from below, then touch it and close above on the first retest within ten candles. The opposite premium must be below its falling EMA at the same strike. The next candle must break the retest high by one tick.</p>
+<p>Paper fills use the trigger or a higher opening price plus slippage. Confirmation arrives after the candle closes. One open lot across both indices, up to ten entries between 09:31 and 15:19 IST. Planned loss up to INR 500 and target INR 700 after estimated costs. The premium EMA raises the stop on subsequent candles. Exit on a stop, target, close at or below EMA, or ten candles. Gaps can increase losses. Charges INR @FEES round trip and slippage INR @SLIP per unit per fill. No broker orders.</p></details>
 Experimental paper trades · Win probability unknown · Checks for confirmed alerts every second while visible. Request time is local, not an exchange timestamp. Prices can be delayed or from a prior session.</footer>
 <script>
 // Use the exchange clock even when the viewer is outside India.
@@ -930,6 +967,7 @@ function enableCharts(root, saved = new Map()) {
         draw(state.zoom,state.offset);
     });
 }
+/* strike renderer */
 function renderMainChart(node, source) {
     const data = source.querySelector('template[data-session]');
     if (!data) {
@@ -949,11 +987,15 @@ function renderMainChart(node, source) {
         node.candleData = null;
         node.innerHTML = '<section class="terminal-plot"><div class="strike-title"><strong></strong><span></span></div><div class="strike-body"></div></section>';
         node.querySelector('strong').textContent = title;
-        node.plot = createStrikePlot(node.querySelector('.strike-body'),title,'',false);
+        node.plot = createStrikePlot(node.querySelector('.strike-body'),title,'',false,{name,session});
     }
     setText(node.querySelector('.strike-title span'),caption);
-    if (node.candleData !== payload) {
-        node.plot.update(JSON.parse(payload));
+    const seed = data.dataset.ema || "null";
+    const markers = data.dataset.markers || "{}";
+    if (node.candleData !== payload || node.emaSeed !== seed || node.markers !== markers) {
+        node.markers = markers;
+        node.emaSeed = seed;
+        node.plot.update(JSON.parse(payload), JSON.parse(seed), JSON.parse(markers));
         node.candleData = payload;
     }
     return true;
@@ -989,7 +1031,7 @@ function updateFragment(node, html) {
 const reportDate = document.getElementById('report-date');
 let viewingLive = true;
 const liveHits = document.getElementById('live-hits');
-/* strike renderer */
+
 const strikeView = document.createElement('section');
 strikeView.id = 'strike-view';
 strikeView.className = 'terminal-plot';
@@ -1050,7 +1092,7 @@ function openOption(panel,strike,side,trade=null) {
     const controller = strikeRequest = new AbortController();
     const sample = document.querySelector('template[data-sample^="'+name+'/'+side+'/"]');
     async function refresh() {
-        let rows = [], day;
+        let rows = [], day, seed = null;
         try {
             if (sample) {
                 rows = JSON.parse(sample.content.textContent);
@@ -1062,14 +1104,25 @@ function openOption(panel,strike,side,trade=null) {
                 day = 'Demo';
             } else {
                 const response = await fetch(url,{signal:controller.signal,cache:'no-store'});
-                if (response.ok) ({rows,day}=await response.json());
+                if (response.ok) ({rows,day,seed}=await response.json());
             }
         } catch { rows=[]; }
         if (controller.signal.aborted) return;
         if (rows.length) {
-            heading.textContent = day ? title+' · '+day : title;
-            if (!strikePlot) strikePlot = createStrikePlot(strikeBody,title,entry,!!sample);
-            strikePlot.update(rows);
+            if (!strikePlot) heading.textContent = day ? title+' · '+day : title;
+            if (!strikePlot) strikePlot = createStrikePlot(strikeBody,title,entry,!!sample,{
+                name, session:trade?.day || (sample ? panel.querySelector('.chart-content').session : day),
+                option:[side,strike,iso], historical:trade && trade.day!==reportDate.max
+            });
+            const chart = panel.querySelector('.chart-content');
+            const marks = {};
+            if (!trade || trade.day===chart.session) {
+                for (const [time,events] of Object.entries(JSON.parse(chart.markers || '{}'))) {
+                    marks[time] = events.filter(([,kind,value])=>kind===side && value===Number(strike));
+                }
+            }
+            if (sample) seed = [rows[0][4],rows[0][4],375];
+            strikePlot.update(rows,seed,marks);
         } else {
             strikePlot?.destroy();
             strikePlot = null;
@@ -1138,11 +1191,11 @@ function renderAllTrades() {
     if (!source) {
         allTable.replaceChildren();
         message.textContent = warning ? reportStatus.textContent : loadingReport ?
-            'Loading saved signals…' : lastLive && viewingLive ? lastLive : 'No breakout signals for this date.';
+            'Loading saved signals…' : lastLive && viewingLive ? lastLive : 'No EMA signals for this date.';
         return;
     }
     const grid = source.cloneNode(true);
-    grid.setAttribute('aria-label','All breakout signals, newest first');
+    grid.setAttribute('aria-label','All EMA 200 signals, newest first');
     let profit = 0, losses = 0;
     const closed = grid.querySelectorAll('[data-net-paise]');
     for (const cell of closed) {
@@ -1247,7 +1300,7 @@ async function refreshReport(changed = false) {
     } catch {
         if (request !== reportRequest) return;
         reportStatus.hidden = false;
-        reportStatus.textContent = 'MySQL update failed for ' + day + '. Retrying.';
+        reportStatus.textContent = 'Paper ledger update failed for ' + day + '. Retrying.';
     } finally {
         if (request === reportRequest) {
             loadingReport = false;

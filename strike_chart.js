@@ -1,7 +1,206 @@
-function createStrikePlot(host, title, entry, sample) {
+// Length 200, source Close, offset 0. Smoothing is a second EMA of the first.
+function sessionEma200(rows, seed) {
+    let [value, smooth] = seed || [];
+    const ema = [], smoothing = [];
+    for (const row of rows) {
+        const close = row[4];
+        value = value === undefined ? close : value + (close-value)*2/201;
+        smooth = smooth === undefined ? value : smooth + (value-smooth)*2/201;
+        ema.push(value);
+        smoothing.push(smooth);
+    }
+    return {ema, smoothing};
+}
+
+const emaLimits = {Minutes:59, Hours:24, Days:366, Weeks:52, Months:12};
+function emaDefaults() {
+    const settings = {line:'#f21861', smooth:'#8ca5fa', plot:true, smoothed:false, labels:true, values:true, inputs:true, precision:'', lineStyle:'solid', smoothStyle:'solid'};
+    for (const [unit,max] of Object.entries(emaLimits)) settings[unit] = [true,1,max];
+    return settings;
+}
+
+function emaVisible(settings, unit, period) {
+    const [enabled,min,max] = settings[unit];
+    return enabled && period >= min && period <= max;
+}
+
+function editEma(settings, apply) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'ema-dialog';
+    dialog.setAttribute('aria-label','EMA settings');
+    dialog.innerHTML = `<form>
+        <div class="row"><strong>EMA</strong><button type="button" aria-label="Close">&times;</button></div>
+        <div class="ema-tabs"><button type="button">Inputs</button><button type="button">Style</button><button type="button">Visibility</button></div>
+        <section hidden>Length <b>200</b>Source <b>Close</b>Offset <b>0</b>Smoothing Line <b>EMA</b>Smoothing Length <b>200</b></section>
+        <section class="ema-style">
+            <h4>Output values</h4>
+            <label>Precision <select name="precision"><option value="">Default</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+            <label><input type="checkbox" name="labels">Labels on price scale</label>
+            <label><input type="checkbox" name="values">Values in status line</label>
+            <h4>Input values</h4>
+            <label><input type="checkbox" name="inputs">Inputs in status line</label>
+        </section>
+        <section class="ema-ranges"></section>
+        <div class="ema-actions"><button type="button">Defaults</button><button type="button">Cancel</button><button type="submit">Ok</button></div>
+    </form>`;
+    const form = dialog.firstChild, sections = form.querySelectorAll('section');
+    const tabs = form.querySelectorAll('.ema-tabs button');
+    tabs.forEach((tab,i)=>tab.onclick=()=>{
+        tabs.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+        sections.forEach((panel,j)=>panel.hidden=i!==j);
+    });
+    tabs[1].click();
+    const styleKeys = ['labels','values','inputs','precision'];
+    for (const [key,flag,title] of [['smooth','smoothed','Smoothed MA'],['line','plot','Plot']]) {
+        styleKeys.push(key,flag,key+'Style');
+        const row = document.createElement('div');
+        row.innerHTML = `<label><input type="checkbox" name="${flag}">${title}</label>
+            <label class="ema-swatch"><input type="color" name="${key}" aria-label="${title} color"><i></i></label>
+            <select name="${key}Style" aria-label="${title} line style"><option value="solid">&#8767;</option><option value="dashed">---</option><option value="dotted">...</option></select>`;
+        sections[1].prepend(row);
+        row.oninput = ()=>{
+            const color = form.elements[key], style = form.elements[key+'Style'];
+            color.disabled = style.disabled = !form.elements[flag].checked;
+            color.nextSibling.style.borderTop = '1px '+style.value+' '+color.value;
+        };
+    }
+    const [defaults,cancel] = form.querySelectorAll('.ema-actions button');
+    cancel.onclick = form.querySelector('button').onclick = ()=>dialog.close();
+    const fields = {};
+    for (const [unit,max] of Object.entries(emaLimits)) {
+        const row = document.createElement('div');
+        const input = (type,side) => `<input type="${type}" min="1" max="${max}" aria-label="${unit} ${side}" required>`;
+        row.innerHTML = `<label><input type="checkbox">${unit}</label>
+            ${input('number','minimum')}<div class="ema-track">${input('range','minimum slider')}${input('range','maximum slider')}</div>${input('number','maximum')}`;
+        sections[2].append(row);
+        const [check,lo,left,right,hi] = row.querySelectorAll('input');
+        function sync(source) {
+            if (source===left) lo.value = Math.min(+left.value,+right.value);
+            if (source===right) hi.value = Math.max(+left.value,+right.value);
+            left.value = lo.value;
+            right.value = hi.value;
+            left.style.zIndex = +right.value===max ? 2 : 1;
+            lo.setCustomValidity(+lo.value>+hi.value?'Minimum must be at most the maximum.':'');
+            for (const field of [lo,left,right,hi]) field.disabled = !check.checked;
+        }
+        row.oninput = e=>sync(e.target);
+        fields[unit] = {set(values){[check.checked,lo.value,hi.value]=values;sync()},
+                        get(){return check.checked?[true,+lo.value,+hi.value]:[false,1,max]}};
+    }
+    function load(values) {
+        for (const unit in fields) fields[unit].set(values[unit]);
+        for (const name of styleKeys) {
+            const el = form.elements[name];
+            if (el.type==='checkbox') el.checked = values[name];
+            else el.value = values[name];
+        }
+        for (const row of sections[1].querySelectorAll('div')) row.oninput();
+    }
+    defaults.onclick = ()=>load(emaDefaults());
+    load(settings);
+    form.onsubmit = e=>{
+        e.preventDefault();
+        const result = {};
+        for (const name of styleKeys) {
+            const el = form.elements[name];
+            result[name] = el.type==='checkbox' ? el.checked : el.value;
+        }
+        for (const unit in fields) result[unit] = fields[unit].get();
+        apply(result);
+        dialog.close();
+    };
+    dialog.onclose = ()=>dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
+const candleIntervals = [
+    ...[1,2,3,5,10,15,30].map(n=>[n+'m','Minutes',n,n]),
+    ['1h','Hours',1,60], ['4h','Hours',4,240],
+    ['1D','Days',1,0], ['1W','Weeks',1,0], ['1M','Months',1,0]
+];
+
+function candleGroup(date, time, interval) {
+    const [code,,,minutes] = interval;
+    if (minutes) {
+        const [h,m] = time.split(':').map(Number);
+        const minute = h*60+m, open = minute<555 ? 540 : 555;
+        const start = open + Math.floor((minute-open)/minutes)*minutes;
+        return date+' '+String(Math.floor(start/60)).padStart(2,'0')+':'+String(start%60).padStart(2,'0');
+    }
+    if (code==='1M') return date.slice(0,7);
+    if (code==='1W') {
+        const d = new Date(date+'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);
+        return d.toISOString().slice(0,10);
+    }
+    return date;
+}
+
+function groupCandles(history, current, date, interval) {
+    const result = [];
+    function add(day,time,bar) {
+        const label = candleGroup(day,time,interval);
+        const last = result.at(-1);
+        if (!last || last[0]!==label) {
+            result.push([label,...bar.slice(1)]);
+            return;
+        }
+        last[2] = Math.max(last[2],bar[2]);
+        last[3] = Math.min(last[3],bar[3]);
+        last[4] = bar[4];
+        if (bar[5]!=null) last[5] = (last[5] || 0)+bar[5];
+    }
+    for (const bar of history) add(bar[0].slice(0,10),bar[0].slice(11),bar);
+    for (const bar of current) add(date,bar[0],bar);
+    return result;
+}
+
+function createStrikePlot(host, title, entry, sample, context={}) {
+    const {name, session, option, historical} = context;
+    const intervalKey = 'chart-interval:'+name+(option?':options':':index');
+    let interval = candleIntervals[0];
+    try { interval = candleIntervals.find(x=>x[0]===localStorage.getItem(intervalKey)) || interval; } catch {}
+    let source, disposed = false;
+    const history = new Map(), requests = new AbortController();
+    const visible = ()=>emaVisible(settings,interval[1],interval[2]);
+    const settingsKey = 'ema-visibility-v1:'+title;
+    let settings = emaDefaults();
+    try {
+        const saved = JSON.parse(localStorage.getItem(settingsKey));
+        if (saved && saved.plot===undefined) {
+            delete saved.line;
+            delete saved.smooth;
+        }
+        Object.assign(settings,saved);
+    } catch {}
+    let emaColor = settings.line, smoothColor = settings.smooth;
+    let enabled = true, showEma = enabled && visible();
+    let markers = {};
+    let ema = [], smoothing = [], priorCount = 0;
     host.innerHTML = '<div class="readout"></div><canvas></canvas><div class="chart-tools"></div>';
     const canvas = host.querySelector('canvas'), ctx = canvas.getContext('2d');
     const info = host.firstChild, tools = host.lastChild;
+    const header = document.createElement('div'), picker = document.createElement('select');
+    header.className = 'chart-head';
+    picker.className = 'interval';
+    picker.setAttribute('aria-label','Candle timeframe');
+    for (const [code,unit,n] of candleIntervals) {
+        const category = unit==='Weeks' || unit==='Months' ? 'Days' : unit;
+        if (picker.lastChild?.label!==category) {
+            const group = document.createElement('optgroup');
+            group.label = category;
+            picker.append(group);
+        }
+        const label = unit.toLowerCase();
+        picker.lastChild.append(new Option(n+' '+(n===1?label.slice(0,-1):label),code));
+    }
+    picker.value = interval[0];
+    host.prepend(header);
+    const historyNote = document.createElement('span');
+    historyNote.setAttribute('role','status');
+    header.append(picker,info,historyNote);
+    const heading = host.parentElement.querySelector('.strike-title strong');
     canvas.setAttribute('aria-label',title);
     const up = '#00ad83', down = '#f45b43', ink = '#46526a';
     const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
@@ -11,8 +210,8 @@ function createStrikePlot(host, title, entry, sample) {
     const windowSize = () => Math.max(30,Math.floor((host.clientWidth || 760)/12));
     let following = true, fullSession = false, preferredCount = windowSize();
     const price = new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}).format;
-    const entryTime = entry.slice(0,2)+':'+entry.slice(2);
-    let frame = 0, lastReadout;
+    const rawEntry = entry.slice(0,2)+':'+entry.slice(2);
+    let entryTime = rawEntry, frame = 0, lastReadout;
     function scheduleDraw() {
         if (!frame) frame = requestAnimationFrame(draw);
     }
@@ -34,7 +233,13 @@ function createStrikePlot(host, title, entry, sample) {
         const bars = rows.slice(first,end);
         const maxVol = Math.max(0,...bars.map(b=>b[5] || 0));
         const volHeight = showVolume && maxVol ? bottom*.22 : 0;
-        const low = Math.min(...bars.map(b=>b[3])), high = Math.max(...bars.map(b=>b[2]));
+        const plots = [];
+        if (showEma && settings.plot) plots.push([ema,emaColor,settings.lineStyle,'EMA']);
+        if (showEma && settings.smoothed) plots.push([smoothing,smoothColor,settings.smoothStyle,'Smoothed MA']);
+        const formatEma = value=>settings.precision==='' ? price(value) : value.toFixed(+settings.precision);
+        const visibleEma = plots.flatMap(([series])=>series.slice(first,end));
+        const low = Math.min(...bars.map(b=>b[3]),...visibleEma);
+        const high = Math.max(...bars.map(b=>b[2]),...visibleEma);
         const span = Math.max(.1,high-low), top = (high+low+span)/2;
         const scale = Math.max(1,bottom-volHeight-35)/span;
         const x = i => (i-start+.5)*step, y = p => 16+(top-p)*scale;
@@ -50,8 +255,8 @@ function createStrikePlot(host, title, entry, sample) {
             text(value,a+4,b,'white');
         }
         const unit = 10**Math.floor(Math.log10(36/scale));
-        const interval = [1,2,2.5,5,10].find(n=>n*unit>=36/scale)*unit;
-        for (let p=Math.ceil((top-(bottom-25)/scale)/interval)*interval;y(p)>=8;p+=interval) {
+        const priceStep = [1,2,2.5,5,10].find(n=>n*unit>=36/scale)*unit;
+        for (let p=Math.ceil((top-(bottom-25)/scale)/priceStep)*priceStep;y(p)>=8;p+=priceStep) {
             line(0,y(p),width,y(p),'#eef1f5');
             text(price(p),width+6,y(p));
         }
@@ -60,10 +265,10 @@ function createStrikePlot(host, title, entry, sample) {
         ctx.beginPath(); ctx.rect(0,0,width,h); ctx.clip();
         for (let i=first;i<end;i++) {
             const [time,o,hi,lo,c,v] = rows[i], px = x(i), size = Math.max(1,step*.74);
-            const [hour,minute] = time.split(':').map(Number);
-            if ((hour*60+minute)%spacing===0 && px>16 && px<width-16) {
+            const axis = time.includes(' ') ? time.slice(-5) : time.length===10 ? time.slice(5) : time;
+            if (i%spacing===0 && px>16 && px<width-16) {
                 line(px,0,px,bottom,'#f2f4f7');
-                text(time,px-15,bottom+13);
+                text(axis,px-15,bottom+13);
             }
             const color = c>=o ? up : down;
             line(px,y(hi),px,y(lo),color);
@@ -73,10 +278,25 @@ function createStrikePlot(host, title, entry, sample) {
                 ctx.fillStyle = c>=o ? '#89daca' : '#ffa4ac';
                 ctx.fillRect(px-size/2,bottom,size,-v/maxVol*volHeight);
             }
-            if (time===entryTime) {
+            for (const [action,side] of markers[time] || []) {
+                const buy = action==='Buy', py = buy ? y(lo)+10 : y(hi)-10;
+                ctx.save();
+                ctx.textAlign='center';
+                ctx.font='bold 10px system-ui';
+                text((buy?'B ':'S ')+side,px,clamp(py,8,bottom-8),buy?'#006653':'#b31c44');
+                ctx.restore();
+            }
+            if (time===entryTime && !markers[time]?.length) {
                 ctx.fillStyle = '#345eda';
                 ctx.beginPath(); ctx.moveTo(px,y(lo)+3); ctx.lineTo(px-5,y(lo)+11); ctx.lineTo(px+5,y(lo)+11); ctx.fill();
             }
+        }
+        for (const [series,stroke,style] of plots) {
+            ctx.beginPath();
+            ctx.setLineDash(style==='solid'?[]:style==='dotted'?[1,3]:[5,3]);
+            for (let i=first;i<end;i++) ctx.lineTo(x(i),y(series[i]));
+            ctx.strokeStyle=stroke; ctx.lineWidth=1; ctx.stroke();
+            ctx.setLineDash([]);
         }
         if (average) {
             ctx.beginPath();
@@ -96,6 +316,18 @@ function createStrikePlot(host, title, entry, sample) {
             ctx.setLineDash([]);
             tag(price(last[4]),width,y(last[4]),74,color);
         }
+        if (settings.labels && plots.length) {
+            const used = [y(last[4])];
+            for (const [series,stroke] of plots) {
+                const value = series[end-1], base = y(value);
+                const pos = [0,-20,20,-40,40].map(d=>base+d).find(p=>
+                    p>=10 && p<=bottom-10 && used.every(other=>Math.abs(other-p)>=20));
+                if (pos!==undefined) {
+                    tag(formatEma(value),width,pos,74,stroke);
+                    used.push(pos);
+                }
+            }
+        }
         const i = cursor ? clamp(Math.floor(start+cursor.x/step),first,end-1) : end-1;
         const [time,o,hi,lo,c,v] = rows[i];
         if (cursor) {
@@ -103,17 +335,28 @@ function createStrikePlot(host, title, entry, sample) {
             ctx.setLineDash([4,4]);
             line(x(i),0,x(i),bottom,ink); line(0,py,width,py,ink);
             ctx.setLineDash([]);
-            tag(time,clamp(x(i)-21,0,width-45),bottom+12,45,ink);
+            const labelWidth = time.length*7+10;
+            tag(time,clamp(x(i)-labelWidth/2,0,width-labelWidth),bottom+12,labelWidth,ink);
             tag(price(top-(py-16)/scale),width,py,74,ink);
         }
         if (lastReadout === rows[i]) return;
         lastReadout = rows[i];
         const delta = c-(rows[i-1]?.[4] ?? o);
-        info.textContent = time+' IST   ';
+        info.textContent = time+(interval[3]?' IST   ':'   ');
         const values = document.createElement('span');
         values.style.color = delta>=0 ? '#008467' : '#d8412c';
         values.textContent = 'O '+price(o)+'  H '+price(hi)+'  L '+price(lo)+'  C '+price(c)+'  '+(delta>=0?'+':'')+delta.toFixed(2);
         info.append(values);
+        if (settings.inputs || settings.values) {
+            for (const [series,stroke,,name] of plots) {
+                const label = document.createElement('span');
+                label.style.color = stroke;
+                label.textContent = '  '+name+(settings.inputs?' 200 Close 0':'')+
+                    (settings.values?' '+formatEma(series[i]):'')+
+                    (priorCount+i<199?' (warming up)':'');
+                info.append(label);
+            }
+        }
         if (v!=null) info.append('  ·  '+(sample?'Demo volume ':'Volume ')+volume(v));
     }
     function range(n,offset,refresh=false) {
@@ -146,6 +389,24 @@ function createStrikePlot(host, title, entry, sample) {
     }
     const volumeButton = control('Vol','Toggle volume',b=>{showVolume=!showVolume;b.setAttribute('aria-pressed',showVolume);draw()});
     volumeButton.setAttribute('aria-pressed','true');
+    const toggle = control('EMA 200','EMA 200, Close, Offset 0, Smoothing EMA 200',()=>{
+        enabled = !enabled;
+        refreshEma();
+    });
+    toggle.setAttribute('aria-pressed',enabled);
+    function refreshEma() {
+        showEma = enabled && visible();
+        toggle.setAttribute('aria-pressed',enabled);
+        lastReadout = null;
+        draw();
+    }
+    control('\u2699 EMA','EMA settings',()=>editEma(settings,next=>{
+        settings = next;
+        emaColor = settings.line;
+        smoothColor = settings.smooth;
+        try { localStorage.setItem(settingsKey,JSON.stringify(settings)); } catch {}
+        refreshEma();
+    }));
     control('SMA 9','Nine-candle moving average',b=>{average=!average;b.setAttribute('aria-pressed',average);draw()});
     control('‹','Earlier candles',()=>range(count,start-count/3));
     control('−','Zoom out',()=>zoom(1.3));
@@ -162,7 +423,7 @@ function createStrikePlot(host, title, entry, sample) {
         following=fullSession=true;
         range(rows.length,0,true);
     };
-    control('Reset','Show full session',reset);
+    control('Reset','Show all loaded candles',reset);
     if (document.fullscreenEnabled) control('⛶','Toggle full screen',()=>document.fullscreenElement ? document.exitFullscreen() : host.parentElement.requestFullscreen());
     canvas.ondblclick=reset;
     canvas.onwheel=e=>{
@@ -191,22 +452,95 @@ function createStrikePlot(host, title, entry, sample) {
     canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>pointers.delete(e.pointerId);
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
+    function renderInterval() {
+        if (!source || disposed) return;
+        const {next,seed,events} = source;
+        const [code,,,minutes] = interval;
+        const anchor = rows[Math.floor(start)]?.[0];
+        const key = minutes ? 'minutes' : 'days';
+        const prior = history.get(key);
+        const live = document.body.hasAttribute('data-live') && !historical && !sample && session;
+        let initial = seed;
+        markers = events;
+        rows = next;
+        entryTime = rawEntry;
+        if (code!=='1m') {
+            if (live && !history.has(key)) {
+                history.set(key,null);
+                const path = [key,session,name,...(option || [])].map(encodeURIComponent).join('/');
+                fetch('/api/chart-history/'+path,{signal:requests.signal})
+                    .then(r=>r.ok ? r.json() : [])
+                    .catch(()=>[])
+                    .then(data=>{
+                        history.set(key,data);
+                        if (interval[0]!=='1m' && (interval[3]?'minutes':'days')===key) renderInterval();
+                    });
+            }
+            rows = groupCandles(prior || [],next,session,interval);
+            initial = null;
+            const compact = minutes && minutes<60;
+            const bucket = time=>{
+                const label = candleGroup(session,time,interval);
+                return compact ? label.slice(-5) : label;
+            };
+            if (compact) {
+                const split = rows.findIndex(bar=>bar[0].startsWith(session+' '));
+                if (split>0) {
+                    const prefix = sessionEma200(rows.slice(0,split));
+                    initial = [prefix.ema.at(-1),prefix.smoothing.at(-1),split];
+                    rows = rows.slice(split);
+                }
+                for (const bar of rows) bar[0] = bar[0].slice(-5);
+            }
+            markers = {};
+            for (const [time,marks] of Object.entries(events)) {
+                (markers[bucket(time)] ||= []).push(...marks);
+            }
+            entryTime = entry ? bucket(rawEntry) : '';
+        }
+        const loading = code!=='1m' && live && history.get(key)===null;
+        historyNote.textContent = loading ? 'Loading history...' :
+            code!=='1m' && !prior?.length ? 'Session only' : '';
+        picker.title = loading ? 'Loading earlier candles' : 'Candle timeframe';
+        if (heading) heading.textContent = heading.textContent.replace(/\b\d+[mhDWM]\b/,code);
+        canvas.setAttribute('aria-label',title.replace(/\b1m\b/,code));
+        showEma = enabled && visible();
+        ({ema,smoothing} = sessionEma200(rows,initial));
+        priorCount = initial?.[2] || 0;
+        lastReadout = null;
+        if (!count && entry) {
+            const entryIndex = rows.findIndex(row=>row[0]===entryTime);
+            if (entryIndex>=0) preferredCount = Math.max(preferredCount,rows.length-entryIndex+4);
+        }
+        volumeButton.hidden = !rows.some(bar=>bar[5]>0);
+        if (fullSession) reset();
+        else if (following) range(preferredCount,rows.length-preferredCount,true);
+        else {
+            const index = rows.findIndex(bar=>bar[0]>=anchor);
+            range(preferredCount,index<0 ? start : index+start%1,true);
+        }
+    }
+    picker.onchange = ()=>{
+        interval = candleIntervals.find(x=>x[0]===picker.value);
+        try { localStorage.setItem(intervalKey,interval[0]); } catch {}
+        if (history.get(interval[3]?'minutes':'days')?.length===0) history.delete(interval[3]?'minutes':'days');
+        cursor = null;
+        following = true;
+        fullSession = false;
+        count = 0;
+        preferredCount = windowSize();
+        renderInterval();
+    };
     return {
-        destroy(){observer.disconnect();cancelAnimationFrame(frame)},
-        update(next){
-            const anchor = rows[Math.floor(start)]?.[0];
-            rows=next;
-            if (!count && entry) {
-                const entryIndex = rows.findIndex(row=>row[0]===entryTime);
-                if (entryIndex>=0) preferredCount = Math.max(preferredCount,rows.length-entryIndex+4);
-            }
-            volumeButton.hidden = !rows.some(bar=>bar[5]>0);
-            if (fullSession) reset();
-            else if (following) range(preferredCount,rows.length-preferredCount,true);
-            else {
-                const index = rows.findIndex(bar=>bar[0]>=anchor);
-                range(preferredCount,index<0 ? start : index+start%1,true);
-            }
+        destroy(){
+            disposed = true;
+            requests.abort();
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+        },
+        update(next,seed=null,events={}){
+            source = {next,seed,events};
+            renderInterval();
         }
     };
 }
